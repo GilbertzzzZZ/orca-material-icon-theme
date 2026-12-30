@@ -1,163 +1,1101 @@
 /**
- * Reads SVG files from material-icon-theme and generates src/icon-data.ts.
- * Uses a deduplicated registry: unique SVGs are stored once, and
- * extension/filename maps only store the registry key (not the SVG string).
+ * Generates Orca icon theme artifacts (icons/theme.json, icons/theme-light.json,
+ * icons/files/*.svg, icons/folders/*.svg, and COVERAGE.md) from the pinned
+ * material-icon-theme package.
+ *
+ * Usage:
+ *   node scripts/build-icons.mjs          # write generated artifacts in repo
+ *   node scripts/build-icons.mjs --check  # fail if committed artifacts drift
  */
 
 import { generateManifest } from 'material-icon-theme';
-import { readFileSync, writeFileSync, existsSync } from 'fs';
-import { join, dirname } from 'path';
-import { fileURLToPath } from 'url';
-import { createRequire } from 'module';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
+import { createRequire } from 'node:module';
+import { tmpdir } from 'node:os';
+import { dirname, join, relative, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
-const rootDir = join(__dirname, '..');
+const rootDir = resolve(__dirname, '..');
 const require = createRequire(import.meta.url);
 
-const pkgPath = require.resolve('material-icon-theme/package.json');
-const iconsDir = join(dirname(pkgPath), 'icons');
+// Verified Orca v1.4.327 icon-theme limits & SVG sanitizer allowlists.
+export const MAX_MAPPINGS = 512;
+export const MAX_UNIQUE_SVGS = 512;
+export const MAX_THEME_JSON_BYTES = 64 * 1024;
+export const MAX_SVG_BYTES = 64 * 1024;
+export const MAX_THEME_SVG_TOTAL_BYTES = 4 * 1024 * 1024;
+export const EXTENSION_KEY_RE = /^[A-Za-z0-9][A-Za-z0-9+._-]{0,31}$/;
+export const SVG_NS = 'http://www.w3.org/2000/svg';
 
-const manifest = generateManifest();
+export const ALLOWED_SVG_TAGS = new Set([
+  'svg',
+  'g',
+  'path',
+  'circle',
+  'ellipse',
+  'rect',
+  'line',
+  'polyline',
+  'polygon',
+  'title',
+  'desc',
+  'defs',
+  'clipPath',
+  'mask',
+  'linearGradient',
+  'radialGradient',
+  'stop',
+]);
 
-function readSvg(iconPath) {
-  const filename = iconPath.split('/').pop();
-  const fullPath = join(iconsDir, filename);
-  if (!existsSync(fullPath)) return null;
-  return readFileSync(fullPath, 'utf-8').trim();
+export const ALLOWED_SVG_ATTRS = new Set(
+  (
+    'id.viewBox.width.height.preserveAspectRatio.version.d.x.y.x1.y1.x2.y2.' +
+    'cx.cy.r.rx.ry.fx.fy.fr.points.transform.fill.fill-rule.fill-opacity.' +
+    'stroke.stroke-width.stroke-linecap.stroke-linejoin.stroke-miterlimit.' +
+    'stroke-dasharray.stroke-dashoffset.stroke-opacity.opacity.color.' +
+    'clip-path.clip-rule.mask.offset.stop-color.stop-opacity.' +
+    'gradientUnits.gradientTransform.spreadMethod.clipPathUnits.' +
+    'maskUnits.maskContentUnits.vector-effect.shape-rendering.style'
+  ).split('.'),
+);
+
+const SHAPE_TAGS = new Set([
+  'path',
+  'rect',
+  'circle',
+  'ellipse',
+  'line',
+  'polyline',
+  'polygon',
+]);
+
+const STRIPPABLE_META_ATTRS = new Set([
+  'class',
+  'xml:space',
+  'xmlns:xlink',
+  'data-name',
+  'data-mit-no-recolor',
+  'aria-label',
+  'paint-order',
+  'image-rendering',
+  'text-rendering',
+]);
+
+const FORBIDDEN_TAG_RE = /<(script|foreignObject|image|filter|fe\w+|text|tspan|iframe|object|embed|animate\w*|set)\b/i;
+
+const XML_NAMED_ENTITIES = {
+  amp: '&',
+  lt: '<',
+  gt: '>',
+  quot: '"',
+  apos: "'",
+};
+
+/** Locale-independent code-unit comparator (immune to LANG / LC_ALL). */
+export function compareAscii(a, b) {
+  return a < b ? -1 : a > b ? 1 : 0;
 }
 
-function getIconSvgs(iconKey) {
-  const def = manifest.iconDefinitions?.[iconKey];
-  if (!def?.iconPath) return null;
-  const dark = readSvg(def.iconPath);
-  if (!dark) return null;
-
-  const lightDef = manifest.iconDefinitions?.[iconKey + '_light'];
-  const light = lightDef?.iconPath ? (readSvg(lightDef.iconPath) ?? dark) : dark;
-  return { dark, light };
+function hasControlChar(value) {
+  return [...value].some((ch) => ch.charCodeAt(0) <= 31);
 }
 
-// ── Build deduplicated registry ───────────────────────────────────────────────
-// registry: iconKey -> { dark, light }
-const registry = {};
-
-// extension/filename/folder -> iconKey (just the key, not the SVG)
-const extKeys = {};
-const nameKeys = {};
-const folderKeys = {};
-const folderOpenKeys = {};
+function isSafeEntryName(name) {
+  return (
+    name.length >= 1 &&
+    name.length <= 128 &&
+    !/[\\/]/.test(name) &&
+    !hasControlChar(name)
+  );
+}
 
 /**
- * Upstream keys keep their original casing (CLAUDE.md, Caddyfile, PKGBUILD…),
- * because VS Code matches case-insensitively on its side. We do the lookup
- * ourselves against a lowercased filename, so the table has to be lowercased
- * here or those entries can never be hit.
+ * Decodes XML 1.0 character references (&#...;, &#x...;) and the 5 predefined
+ * entities while rejecting any unknown named entity (DTD-free).
  */
-function collect(source, target) {
-  for (const [rawKey, iconKey] of Object.entries(source ?? {})) {
-    if (!registry[iconKey]) {
-      const svgs = getIconSvgs(iconKey);
-      if (svgs) registry[iconKey] = svgs;
+export function decodeXmlEntities(text, label = 'svg') {
+  return text.replace(/&([^;\s]+);/g, (full, body) => {
+    if (Object.hasOwn(XML_NAMED_ENTITIES, body)) {
+      return XML_NAMED_ENTITIES[body];
     }
-    if (registry[iconKey]) target[rawKey.toLowerCase()] = iconKey;
+    if (body.startsWith('#x') || body.startsWith('#X')) {
+      const hex = body.slice(2);
+      if (!/^[0-9a-fA-F]+$/.test(hex)) {
+        throw new Error(`${label}: malformed hex XML entity "${full}"`);
+      }
+      const code = Number.parseInt(hex, 16);
+      if (!Number.isInteger(code) || code <= 0 || code > 0x10ffff) {
+        throw new Error(`${label}: out-of-range XML entity "${full}"`);
+      }
+      return String.fromCodePoint(code);
+    }
+    if (body.startsWith('#')) {
+      const dec = body.slice(1);
+      if (!/^[0-9]+$/.test(dec)) {
+        throw new Error(`${label}: malformed decimal XML entity "${full}"`);
+      }
+      const code = Number.parseInt(dec, 10);
+      if (!Number.isInteger(code) || code <= 0 || code > 0x10ffff) {
+        throw new Error(`${label}: out-of-range XML entity "${full}"`);
+      }
+      return String.fromCodePoint(code);
+    }
+    throw new Error(`${label}: unsupported XML entity "${full}"`);
+  });
+}
+
+function parseAttributesStrict(attrString, label) {
+  const attrs = [];
+  const seen = new Set();
+  let pos = 0;
+  const len = attrString.length;
+  while (pos < len) {
+    while (pos < len && /\s/.test(attrString[pos])) pos += 1;
+    if (pos >= len) break;
+    const nameStart = pos;
+    while (pos < len && /[^\s=/>"'<]/.test(attrString[pos])) pos += 1;
+    const name = attrString.slice(nameStart, pos);
+    if (!name || !/^[A-Za-z_][\w:.-]*$/.test(name)) {
+      throw new Error(`${label}: malformed attribute name near "${attrString.slice(nameStart, nameStart + 20)}"`);
+    }
+    while (pos < len && /\s/.test(attrString[pos])) pos += 1;
+    if (attrString[pos] !== '=') {
+      throw new Error(`${label}: missing "=" for attribute "${name}"`);
+    }
+    pos += 1;
+    while (pos < len && /\s/.test(attrString[pos])) pos += 1;
+    const quote = attrString[pos];
+    if (quote !== '"' && quote !== "'") {
+      throw new Error(`${label}: unquoted value for attribute "${name}"`);
+    }
+    pos += 1;
+    const valStart = pos;
+    while (pos < len && attrString[pos] !== quote) {
+      if (attrString[pos] === '<') {
+        throw new Error(`${label}: unescaped "<" in attribute "${name}"`);
+      }
+      pos += 1;
+    }
+    if (pos >= len) {
+      throw new Error(`${label}: unterminated quote for attribute "${name}"`);
+    }
+    const value = attrString.slice(valStart, pos);
+    pos += 1;
+    if (seen.has(name)) {
+      throw new Error(`${label}: duplicate attribute "${name}"`);
+    }
+    seen.add(name);
+    attrs.push({ name, value });
+  }
+  return attrs;
+}
+
+function parseAttributes(attrString) {
+  const attrs = [];
+  const re = /([^\s=/>]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g;
+  let match;
+  while ((match = re.exec(attrString)) !== null) {
+    attrs.push({ name: match[1], value: match[2] ?? match[3] ?? '' });
+  }
+  return attrs;
+}
+
+function formatAttributes(attrs) {
+  if (attrs.length === 0) return '';
+  return attrs.map(({ name, value }) => ` ${name}="${value}"`).join('');
+}
+
+function attrMapFromList(attrs) {
+  const map = new Map();
+  for (const { name, value } of attrs) map.set(name, value);
+  return map;
+}
+
+/**
+ * Validates that an SVG document is well-formed DTD-free XML, adheres strictly
+ * to Orca's element and attribute allowlists after entity decoding, has unique
+ * element IDs, valid internal url(#id) refs, root xmlns + numeric viewBox, and
+ * at least one drawable shape.
+ */
+export function validateSvgXmlStructure(svg, label = 'svg') {
+  const byteLength = Buffer.byteLength(svg, 'utf8');
+  if (byteLength === 0) {
+    throw new Error(`${label}: empty SVG`);
+  }
+  if (byteLength > MAX_SVG_BYTES) {
+    throw new Error(`${label}: SVG exceeds ${MAX_SVG_BYTES} bytes (${byteLength})`);
+  }
+  if (/<!(?:DOCTYPE|ENTITY|\[CDATA\[)/i.test(svg)) {
+    throw new Error(`${label}: DOCTYPE/ENTITY/CDATA declarations are forbidden`);
+  }
+  if (/<!--/.test(svg)) {
+    throw new Error(`${label}: XML comments must be stripped`);
+  }
+  if (/<\?/.test(svg)) {
+    throw new Error(`${label}: XML processing instructions must be stripped`);
+  }
+
+  const stack = [];
+  const definedIds = new Set();
+  const referencedIds = [];
+  let rootCount = 0;
+  let shapeCount = 0;
+  let pos = 0;
+  const len = svg.length;
+
+  while (pos < len) {
+    const lt = svg.indexOf('<', pos);
+    if (lt === -1) {
+      const trailing = svg.slice(pos).trim();
+      if (trailing.length > 0) {
+        throw new Error(`${label}: unexpected trailing text "${trailing.slice(0, 30)}"`);
+      }
+      break;
+    }
+
+    const textBefore = svg.slice(pos, lt);
+    if (textBefore.includes('>')) {
+      throw new Error(`${label}: stray ">" in text content`);
+    }
+    if (stack.length === 0 && textBefore.trim().length > 0) {
+      throw new Error(`${label}: unexpected text outside root element`);
+    }
+    if (textBefore.trim().length > 0) {
+      const parent = stack[stack.length - 1];
+      if (parent !== 'title' && parent !== 'desc') {
+        throw new Error(`${label}: unexpected text inside <${parent}>`);
+      }
+      decodeXmlEntities(textBefore, label);
+    }
+
+    // Find tag end outside quoted attribute values.
+    let i = lt + 1;
+    let inQuote = null;
+    while (i < len) {
+      const ch = svg[i];
+      if (inQuote) {
+        if (ch === inQuote) inQuote = null;
+      } else if (ch === '"' || ch === "'") {
+        inQuote = ch;
+      } else if (ch === '<') {
+        throw new Error(`${label}: unclosed tag before "<" at offset ${i}`);
+      } else if (ch === '>') {
+        break;
+      }
+      i += 1;
+    }
+    if (i >= len || svg[i] !== '>') {
+      throw new Error(`${label}: unterminated tag starting at offset ${lt}`);
+    }
+
+    const rawTag = svg.slice(lt + 1, i);
+    pos = i + 1;
+
+    if (rawTag.startsWith('!') || rawTag.startsWith('?')) {
+      throw new Error(`${label}: forbidden XML construct <${rawTag.slice(0, 20)}>`);
+    }
+
+    if (rawTag.startsWith('/')) {
+      const closeName = rawTag.slice(1).trim();
+      if (!/^[A-Za-z_][\w:.-]*$/.test(closeName)) {
+        throw new Error(`${label}: malformed closing tag </${closeName}>`);
+      }
+      if (stack.length === 0) {
+        throw new Error(`${label}: unexpected closing tag </${closeName}>`);
+      }
+      const expected = stack.pop();
+      if (expected !== closeName) {
+        throw new Error(`${label}: mismatched closing tag </${closeName}>, expected </${expected}>`);
+      }
+      continue;
+    }
+
+    const selfClosing = rawTag.endsWith('/');
+    const tagBody = selfClosing ? rawTag.slice(0, -1) : rawTag;
+    const nameMatch = tagBody.match(/^([A-Za-z_][\w:.-]*)(?:\s+([\s\S]*))?$/);
+    if (!nameMatch) {
+      throw new Error(`${label}: malformed opening tag <${rawTag.slice(0, 30)}>`);
+    }
+    const tagName = nameMatch[1];
+    const attrString = nameMatch[2] ?? '';
+
+    if (!ALLOWED_SVG_TAGS.has(tagName)) {
+      throw new Error(`${label}: disallowed SVG element <${tagName}>`);
+    }
+
+    const isRoot = stack.length === 0;
+    if (isRoot) {
+      rootCount += 1;
+      if (rootCount > 1) {
+        throw new Error(`${label}: multiple root elements are forbidden`);
+      }
+      if (tagName !== 'svg') {
+        throw new Error(`${label}: root element must be <svg>, got <${tagName}>`);
+      }
+    }
+
+    if (SHAPE_TAGS.has(tagName)) {
+      shapeCount += 1;
+    }
+
+    const attrs = parseAttributesStrict(attrString, label);
+    let rootXmlns = null;
+    let rootViewBox = null;
+
+    for (const { name, value } of attrs) {
+      if (/^on/i.test(name)) {
+        throw new Error(`${label}: event handler attribute "${name}" is forbidden`);
+      }
+      if (tagName === 'svg' && name === 'xmlns') {
+        const decodedNs = decodeXmlEntities(value, label);
+        if (decodedNs !== SVG_NS) {
+          throw new Error(`${label}: unexpected xmlns "${decodedNs}"`);
+        }
+        if (isRoot) rootXmlns = decodedNs;
+        continue;
+      }
+      if (!ALLOWED_SVG_ATTRS.has(name)) {
+        throw new Error(`${label}: disallowed SVG attribute "${name}" on <${tagName}>`);
+      }
+
+      const decodedValue = decodeXmlEntities(value, label);
+      if (/javascript:|expression\s*\(|https?:|data:|[<>]/i.test(decodedValue)) {
+        throw new Error(`${label}: unsafe value in attribute "${name}"`);
+      }
+      for (const um of decodedValue.matchAll(/url\s*\(([^)]*)\)/gi)) {
+        const target = um[1].trim();
+        if (!/^#[A-Za-z_][\w.-]*$/.test(target)) {
+          throw new Error(`${label}: forbidden url() reference "${um[0]}"`);
+        }
+        referencedIds.push(target.slice(1));
+      }
+      if (name === 'id') {
+        if (!decodedValue) {
+          throw new Error(`${label}: empty id attribute on <${tagName}>`);
+        }
+        if (definedIds.has(decodedValue)) {
+          throw new Error(`${label}: duplicate id "${decodedValue}"`);
+        }
+        definedIds.add(decodedValue);
+      }
+      if (isRoot && name === 'viewBox') {
+        rootViewBox = decodedValue;
+      }
+    }
+
+    if (isRoot) {
+      if (rootXmlns !== SVG_NS) {
+        throw new Error(`${label}: root <svg> missing xmlns="${SVG_NS}"`);
+      }
+      if (!rootViewBox) {
+        throw new Error(`${label}: root <svg> missing viewBox`);
+      }
+      const vbParts = rootViewBox.trim().split(/[\s,]+/).map(Number);
+      if (vbParts.length !== 4 || !vbParts.every(Number.isFinite) || vbParts[2] <= 0 || vbParts[3] <= 0) {
+        throw new Error(`${label}: invalid viewBox "${rootViewBox}"`);
+      }
+    }
+
+    if (!selfClosing) {
+      stack.push(tagName);
+    }
+  }
+
+  if (stack.length > 0) {
+    throw new Error(`${label}: unclosed tag(s): ${stack.join(', ')}`);
+  }
+  if (rootCount !== 1) {
+    throw new Error(`${label}: expected exactly one root <svg> element`);
+  }
+  if (shapeCount === 0) {
+    throw new Error(`${label}: SVG contains no drawable shapes`);
+  }
+  for (const id of referencedIds) {
+    if (!definedIds.has(id)) {
+      throw new Error(`${label}: unresolved url(#${id}) reference`);
+    }
   }
 }
 
-collect(manifest.fileExtensions, extKeys);
-collect(manifest.fileNames, nameKeys);
-collect(manifest.folderNames, folderKeys);
-collect(manifest.folderNamesExpanded, folderOpenKeys);
+function inlineStyleRules(svg) {
+  const orderedRules = [];
+  const withoutStyle = svg.replace(/<style\b[^>]*>([\s\S]*?)<\/style>/gi, (_, css) => {
+    for (const [, selectors, body] of css.matchAll(/([^{}]+)\{([^}]*)\}/g)) {
+      const decl = body.trim().replace(/;?$/, ';');
+      for (const selector of selectors.split(',')) {
+        const trimmed = selector.trim();
+        const classMatch = trimmed.match(/^\.([\w-]+)$/);
+        if (!classMatch) {
+          throw new Error(`Unsupported CSS selector in SVG <style>: ${trimmed}`);
+        }
+        orderedRules.push({ className: classMatch[1], decl });
+      }
+    }
+    return '';
+  });
+  if (orderedRules.length === 0) return withoutStyle;
 
-// ── Obsidian-specific extensions not in material-icon-theme ──────────────────
-function addCustom(ext, iconFile, customKey) {
-  if (registry[customKey]) { extKeys[ext] = customKey; return; }
-  const svgPath = join(iconsDir, iconFile);
-  if (!existsSync(svgPath)) return;
-  const dark = readFileSync(svgPath, 'utf-8').trim();
-  registry[customKey] = { dark, light: dark };
-  extKeys[ext] = customKey;
+  return withoutStyle.replace(/<([\w:-]+)((?:\s+[^<>]*?)?)(\/?)>/g, (full, tag, rawAttrs, slash) => {
+    if (tag.startsWith('/') || tag.startsWith('!') || tag.startsWith('?')) return full;
+    const attrs = parseAttributes(rawAttrs);
+    const classEntry = attrs.find((a) => a.name === 'class');
+    if (!classEntry) return full;
+    const elementClasses = new Set(classEntry.value.split(/\s+/).filter(Boolean));
+    // Apply matched class rules in stylesheet declaration order (CSS cascade).
+    const declarations = orderedRules
+      .filter((rule) => elementClasses.has(rule.className))
+      .map((rule) => rule.decl)
+      .join('');
+    const styleEntry = attrs.find((a) => a.name === 'style');
+    const kept = attrs.filter((a) => a.name !== 'class' && a.name !== 'style');
+    const mergedStyle = `${declarations}${styleEntry ? styleEntry.value.trim() : ''}`;
+    if (mergedStyle) kept.push({ name: 'style', value: mergedStyle });
+    return `<${tag}${formatAttributes(kept)}${slash}>`;
+  });
 }
 
-addCustom('canvas', 'flow.svg', 'flow');
-addCustom('base', 'database.svg', 'database');
-
-// ── Default / folder icons ────────────────────────────────────────────────────
-const defaultKey = manifest.file ?? 'file';
-const folderKey = manifest.folder ?? 'folder';
-const folderOpenKey = manifest.folderExpanded ?? 'folder-open';
-
-if (!registry[defaultKey]) registry[defaultKey] = getIconSvgs(defaultKey) ?? { dark: '', light: '' };
-if (!registry[folderKey]) registry[folderKey] = getIconSvgs(folderKey) ?? { dark: '', light: '' };
-if (!registry[folderOpenKey]) registry[folderOpenKey] = getIconSvgs(folderOpenKey) ?? { dark: '', light: '' };
-
-// ── Emit TypeScript ───────────────────────────────────────────────────────────
-const output = `// Auto-generated by scripts/build-icons.mjs — do not edit manually
-// Icon source: material-icon-theme (https://github.com/material-extensions/vscode-material-icon-theme)
-
-export interface IconSet {
-  dark: string;
-  light: string;
+function stripChildIds(fragment) {
+  return fragment.replace(/\s+id=(?:"[^"]*"|'[^']*')/g, '');
 }
 
-/** Deduplicated SVG registry — each unique icon is stored exactly once */
-export const iconRegistry: Record<string, IconSet> = ${JSON.stringify(registry, null, 2)};
+function flattenGradientHrefs(svg, label) {
+  const gradients = new Map();
+  const gradRe = /<(linearGradient|radialGradient)\b([^<>]*?)(?:\s*\/>|>([\s\S]*?)<\/\1>)/gi;
+  let match;
+  while ((match = gradRe.exec(svg)) !== null) {
+    const [, tag, rawAttrs = '', body = ''] = match;
+    const attrs = parseAttributes(rawAttrs);
+    const id = attrs.find((a) => a.name === 'id')?.value;
+    if (id) gradients.set(id, { tag, attrs, body });
+  }
 
-/** Maps file extension -> iconRegistry key */
-export const fileExtensionKeys: Record<string, string> = ${JSON.stringify(extKeys, null, 2)};
+  const resolveGradient = (tag, rawAttrs, body, seen = new Set()) => {
+    const attrs = parseAttributes(rawAttrs);
+    const hrefEntry = attrs.find((a) => a.name === 'xlink:href' || a.name === 'href');
+    if (!hrefEntry) return null;
+    if (!hrefEntry.value.startsWith('#')) {
+      throw new Error(`${label}: external gradient href is forbidden: ${hrefEntry.value}`);
+    }
+    const targetId = hrefEntry.value.slice(1);
+    if (seen.has(targetId)) {
+      throw new Error(`${label}: cyclic gradient href #${targetId}`);
+    }
+    const parent = gradients.get(targetId);
+    if (!parent) {
+      throw new Error(`${label}: unresolved gradient href #${targetId}`);
+    }
+    const nextSeen = new Set(seen);
+    nextSeen.add(targetId);
+    const resolvedParent = resolveGradient(
+      parent.tag,
+      formatAttributes(parent.attrs),
+      parent.body,
+      nextSeen,
+    );
+    const parentBody = resolvedParent ? resolvedParent.body : parent.body;
+    const parentAttrs = resolvedParent ? resolvedParent.attrs : parent.attrs;
 
-/** Maps exact filename -> iconRegistry key (keys are lowercase) */
-export const fileNameKeys: Record<string, string> = ${JSON.stringify(nameKeys, null, 2)};
+    const mergedMap = attrMapFromList(parentAttrs);
+    mergedMap.delete('id');
+    mergedMap.delete('xlink:href');
+    mergedMap.delete('href');
+    const keptChild = attrs.filter((a) => a.name !== 'xlink:href' && a.name !== 'href');
+    for (const { name, value } of keptChild) mergedMap.set(name, value);
+    // Strip IDs on inherited stops so duplicating them never creates duplicate IDs.
+    const mergedBody = body.trim() ? body : stripChildIds(parentBody);
+    return {
+      attrs: [...mergedMap.entries()].map(([name, value]) => ({ name, value })),
+      body: mergedBody,
+    };
+  };
 
-/** Maps folder name -> iconRegistry key, collapsed state (keys are lowercase) */
-export const folderNameKeys: Record<string, string> = ${JSON.stringify(folderKeys, null, 2)};
+  return svg.replace(gradRe, (full, tag, rawAttrs = '', body = '') => {
+    const resolved = resolveGradient(tag, rawAttrs, body);
+    if (!resolved) return full;
+    return `<${tag}${formatAttributes(resolved.attrs)}>${resolved.body}</${tag}>`;
+  });
+}
 
-/** Maps folder name -> iconRegistry key, expanded state (keys are lowercase) */
-export const folderNameOpenKeys: Record<string, string> = ${JSON.stringify(folderOpenKeys, null, 2)};
+function inlineUseElements(svg, label) {
+  if (!/<use\b/i.test(svg)) return svg;
+  const defsElements = new Map();
+  const defsRe = /<defs\b[^>]*>([\s\S]*?)<\/defs>/gi;
+  const defItemRe = /<(path|rect|circle|ellipse|line|polyline|polygon|g)\b([^>]*?)\s*(\/?)>/gi;
 
-export const defaultFileIconKey = ${JSON.stringify(defaultKey)};
-export const folderIconKey = ${JSON.stringify(folderKey)};
-export const folderOpenIconKey = ${JSON.stringify(folderOpenKey)};
-`;
+  svg.replace(defsRe, (_, defsInner) => {
+    let m;
+    while ((m = defItemRe.exec(defsInner)) !== null) {
+      const [, tag, rawAttrs, slash] = m;
+      if (slash !== '/') continue;
+      const attrs = parseAttributes(rawAttrs);
+      const id = attrs.find((a) => a.name === 'id')?.value;
+      if (id) defsElements.set(id, { tag, attrs });
+    }
+    return '';
+  });
 
-writeFileSync(join(rootDir, 'src/icon-data.ts'), output, 'utf-8');
+  const usedIds = new Set();
+  const replaced = svg.replace(/<use\b([^>]*?)\/?>(?:<\/use>)?/gi, (_, rawAttrs) => {
+    const attrs = parseAttributes(rawAttrs);
+    const hrefEntry = attrs.find((a) => a.name === 'xlink:href' || a.name === 'href');
+    if (!hrefEntry || !hrefEntry.value.startsWith('#')) {
+      throw new Error(`${label}: unsupported <use> href: ${hrefEntry?.value ?? '(missing)'}`);
+    }
+    const targetId = hrefEntry.value.slice(1);
+    const target = defsElements.get(targetId);
+    if (!target) {
+      throw new Error(`${label}: unresolved <use> target #${targetId}`);
+    }
+    usedIds.add(targetId);
+    const x = attrs.find((a) => a.name === 'x')?.value;
+    const y = attrs.find((a) => a.name === 'y')?.value;
+    const wrapperAttrs = attrs.filter(
+      (a) => a.name !== 'xlink:href' && a.name !== 'href' && a.name !== 'x' && a.name !== 'y',
+    );
+    if (x !== undefined || y !== undefined) {
+      // Per SVG spec, x/y on <use> post-multiplies a translate(x, y) after <use>'s transform.
+      const existing = wrapperAttrs.find((a) => a.name === 'transform');
+      const shift = `translate(${x ?? '0'} ${y ?? '0'})`;
+      if (existing) existing.value = `${existing.value} ${shift}`;
+      else wrapperAttrs.push({ name: 'transform', value: shift });
+    }
+    const innerAttrs = target.attrs.filter((a) => a.name !== 'id');
+    const innerTag = `<${target.tag}${formatAttributes(innerAttrs)}/>`;
+    return wrapperAttrs.length > 0
+      ? `<g${formatAttributes(wrapperAttrs)}>${innerTag}</g>`
+      : innerTag;
+  });
 
-// ── Keep the checked-in declaration honest ────────────────────────────────────
-// icon-data.ts is gitignored, so fresh clones and Obsidian's review bot
-// type-check against src/icon-data.d.ts instead. If the two drift, every value
-// imported from this module silently degrades to `any`. Fail loudly instead.
-const declPath = join(rootDir, 'src/icon-data.d.ts');
-const declSrc = readFileSync(declPath, 'utf-8');
+  let cleaned = replaced;
+  for (const id of usedIds) {
+    const stillReferenced =
+      cleaned.includes(`url(#${id})`) ||
+      new RegExp(`href="#${id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}"`).test(cleaned);
+    if (stillReferenced) continue;
+    cleaned = cleaned.replace(defsRe, (fullDefs, defsInner) => {
+      const nextInner = defsInner.replace(defItemRe, (item, _tag, rawAttrs, slash) => {
+        if (slash !== '/') return item;
+        const attrs = parseAttributes(rawAttrs);
+        return attrs.find((a) => a.name === 'id')?.value === id ? '' : item;
+      });
+      return nextInner.trim() ? `<defs>${nextInner}</defs>` : '';
+    });
+  }
+  return cleaned;
+}
 
-const namesIn = (src, constRe) =>
-  new Set([
-    ...[...src.matchAll(constRe)].map((m) => m[1]),
-    ...[...src.matchAll(/export interface (\w+)/g)].map((m) => m[1]),
+export function sanitizeSvg(rawSvg, label) {
+  let svg = rawSvg.replace(/^\uFEFF/, '').trim();
+  if (/<!(?:DOCTYPE|ENTITY|\[CDATA\[)/i.test(svg)) {
+    throw new Error(`${label}: DOCTYPE/ENTITY/CDATA declarations are forbidden`);
+  }
+  if (FORBIDDEN_TAG_RE.test(svg)) {
+    const bad = svg.match(FORBIDDEN_TAG_RE)?.[1];
+    throw new Error(`${label}: forbidden SVG element <${bad}>`);
+  }
+
+  svg = svg
+    .replace(/^<\?xml[^>]*\?>\s*/i, '')
+    .replace(/<!--[\s\S]*?-->/g, '')
+    .replace(/<metadata\b[\s\S]*?<\/metadata>/gi, '')
+    .replace(/<sodipodi:namedview\b[\s\S]*?(?:\/>|<\/sodipodi:namedview>)/gi, '');
+
+  svg = inlineStyleRules(svg);
+  svg = flattenGradientHrefs(svg, label);
+  svg = inlineUseElements(svg, label);
+
+  // Strip disallowed metadata attributes on remaining tags.
+  let seenRootSvg = false;
+  svg = svg.replace(/<(\/?)([\w:-]+)([^<>]*?)(\/?)>/g, (full, closing, tag, rawAttrs, slash) => {
+    if (closing === '/') {
+      return `</${tag}>`;
+    }
+    const attrs = parseAttributesStrict(rawAttrs, label);
+    const kept = [];
+    const isRootSvg = tag === 'svg' && !seenRootSvg;
+    if (isRootSvg) seenRootSvg = true;
+    for (const { name, value } of attrs) {
+      if (/^on/i.test(name)) {
+        throw new Error(`${label}: event handler attribute "${name}" is forbidden`);
+      }
+      if (/^(?:sodipodi|inkscape):/i.test(name) || STRIPPABLE_META_ATTRS.has(name)) {
+        continue;
+      }
+      kept.push({ name, value });
+    }
+    if (isRootSvg && !kept.some((a) => a.name === 'xmlns')) {
+      kept.unshift({ name: 'xmlns', value: SVG_NS });
+    }
+    return `<${tag}${formatAttributes(kept)}${slash}>`;
+  });
+
+  // Derive viewBox from root width/height only if missing.
+  const rootMatch = svg.match(/^<svg\b([^>]*)>/);
+  if (!rootMatch) {
+    throw new Error(`${label}: document does not start with <svg>`);
+  }
+  const rootAttrs = parseAttributesStrict(rootMatch[1], label);
+  if (!rootAttrs.some((a) => a.name === 'xmlns')) {
+    rootAttrs.unshift({ name: 'xmlns', value: SVG_NS });
+  }
+  if (!rootAttrs.some((a) => a.name === 'viewBox')) {
+    const w = Number.parseFloat(rootAttrs.find((a) => a.name === 'width')?.value ?? '');
+    const h = Number.parseFloat(rootAttrs.find((a) => a.name === 'height')?.value ?? '');
+    if (Number.isFinite(w) && w > 0 && Number.isFinite(h) && h > 0) {
+      rootAttrs.push({ name: 'viewBox', value: `0 0 ${w} ${h}` });
+    } else {
+      throw new Error(`${label}: missing valid viewBox`);
+    }
+  }
+  svg = svg.replace(/^<svg\b[^>]*>/, `<svg${formatAttributes(rootAttrs)}>`);
+
+  const normalized = svg.trim() + '\n';
+  validateSvgXmlStructure(normalized, label);
+  return normalized;
+}
+
+function lowercaseMap(source) {
+  const out = Object.create(null);
+  for (const [rawKey, value] of Object.entries(source ?? {})) {
+    const key = rawKey.toLowerCase();
+    if (!Object.hasOwn(out, key)) out[key] = value;
+  }
+  return out;
+}
+
+function buildCandidates(manifest, priority) {
+  const extDark = lowercaseMap(manifest.fileExtensions);
+  const extLight = lowercaseMap(manifest.light?.fileExtensions);
+  const nameDark = lowercaseMap(manifest.fileNames);
+  const nameLight = lowercaseMap(manifest.light?.fileNames);
+  const folderDark = lowercaseMap(manifest.folderNames);
+  const folderOpenDark = lowercaseMap(manifest.folderNamesExpanded);
+  const folderLight = lowercaseMap(manifest.light?.folderNames);
+  const folderOpenLight = lowercaseMap(manifest.light?.folderNamesExpanded);
+
+  for (const [ext, icon] of Object.entries(priority.customExtensions ?? {})) {
+    const key = ext.toLowerCase();
+    if (!manifest.iconDefinitions?.[icon]?.iconPath) {
+      throw new Error(`customExtensions.${ext}: upstream icon "${icon}" not found`);
+    }
+    extDark[key] = icon;
+  }
+
+  const resolveLightIcon = (darkKey, lightTable, key) => {
+    const fromTable = Object.hasOwn(lightTable, key) ? lightTable[key] : undefined;
+    if (fromTable && manifest.iconDefinitions?.[fromTable]?.iconPath) return fromTable;
+    const fallback = `${darkKey}_light`;
+    if (manifest.iconDefinitions?.[fallback]?.iconPath) return fallback;
+    return darkKey;
+  };
+
+  const unique = new Map();
+  let filteredIncompatibleCount = 0;
+
+  for (const [key, icon] of Object.entries(extDark)) {
+    if (!EXTENSION_KEY_RE.test(key)) {
+      filteredIncompatibleCount += 1;
+      continue;
+    }
+    if (!manifest.iconDefinitions?.[icon]?.iconPath) continue;
+    const lightIcon = resolveLightIcon(icon, extLight, key);
+    unique.set(`ext:${key}`, { kind: 'ext', key, icon, lightIcon, cost: 1 });
+  }
+
+  for (const [key, icon] of Object.entries(nameDark)) {
+    if (!isSafeEntryName(key)) {
+      filteredIncompatibleCount += 1;
+      continue;
+    }
+    if (!manifest.iconDefinitions?.[icon]?.iconPath) continue;
+    const lightIcon = resolveLightIcon(icon, nameLight, key);
+    unique.set(`name:${key}`, { kind: 'name', key, icon, lightIcon, cost: 1 });
+  }
+
+  // Strictly pair closed + expanded folder entries (cost = 2 slots).
+  for (const [key, closedIcon] of Object.entries(folderDark)) {
+    if (!isSafeEntryName(key)) {
+      filteredIncompatibleCount += 1;
+      continue;
+    }
+    const openIcon = Object.hasOwn(folderOpenDark, key) ? folderOpenDark[key] : undefined;
+    if (!openIcon) continue;
+    if (!manifest.iconDefinitions?.[closedIcon]?.iconPath) continue;
+    if (!manifest.iconDefinitions?.[openIcon]?.iconPath) continue;
+    const closedLight = resolveLightIcon(closedIcon, folderLight, key);
+    const openLight = resolveLightIcon(openIcon, folderOpenLight, key);
+    unique.set(`folder:${key}`, {
+      kind: 'folder',
+      key,
+      icon: closedIcon,
+      openIcon,
+      lightIcon: closedLight,
+      openLightIcon: openLight,
+      cost: 2,
+    });
+  }
+
+  return { unique, filteredIncompatibleCount };
+}
+
+function selectMappings(unique, priority) {
+  const budget = MAX_MAPPINGS - 3; // Reserve file, folder, folder-open slots.
+  const selected = new Map();
+  let used = 0;
+
+  const tryTake = (id) => {
+    if (selected.has(id)) return true;
+    const candidate = unique.get(id);
+    if (!candidate) return false;
+    if (used + candidate.cost > budget) return false;
+    selected.set(id, candidate);
+    used += candidate.cost;
+    return true;
+  };
+
+  for (const id of priority.essentials) {
+    const normalizedId = id.toLowerCase();
+    if (!unique.has(normalizedId)) {
+      throw new Error(`priority.json essential "${id}" is not available in upstream manifest`);
+    }
+    tryTake(normalizedId);
+  }
+
+  // First pass: cover as many distinct file/extension icons as possible (cost 1).
+  const byIcon = new Map();
+  for (const candidate of unique.values()) {
+    if (candidate.kind === 'folder') continue;
+    if (!byIcon.has(candidate.icon)) byIcon.set(candidate.icon, []);
+    byIcon.get(candidate.icon).push(candidate);
+  }
+  const sortedGroups = [...byIcon.entries()]
+    .sort((a, b) => compareAscii(a[0], b[0]))
+    .map(([icon, group]) => [
+      icon,
+      [...group].sort((a, b) => compareAscii(a.key, b.key) || compareAscii(a.kind, b.kind)),
+    ]);
+
+  const shownFileIcons = new Set(
+    [...selected.values()].filter((c) => c.kind !== 'folder').map((c) => c.icon),
+  );
+  for (const [icon, sorted] of sortedGroups) {
+    if (used >= budget) break;
+    if (shownFileIcons.has(icon)) continue;
+    if (tryTake(`${sorted[0].kind}:${sorted[0].key}`)) {
+      shownFileIcons.add(icon);
+    }
+  }
+
+  // Second pass: fill remaining budget round-robin across file/extension groups.
+  for (let round = 0; used < budget; round += 1) {
+    let added = false;
+    for (const [, sorted] of sortedGroups) {
+      if (used >= budget) break;
+      if (sorted.length <= round) continue;
+      const item = sorted[round];
+      if (tryTake(`${item.kind}:${item.key}`)) added = true;
+    }
+    if (!added) break;
+  }
+
+  return { selected, usedSlots: used + 3 };
+}
+
+function generateArtifacts(outDir) {
+  const pkgPath = require.resolve('material-icon-theme/package.json');
+  const iconsSrcDir = join(dirname(pkgPath), 'icons');
+  const upstreamPkg = JSON.parse(readFileSync(pkgPath, 'utf8'));
+  const lock = JSON.parse(readFileSync(join(rootDir, 'package-lock.json'), 'utf8'));
+  const lockedMeta = lock.packages?.['node_modules/material-icon-theme'] ?? {};
+  const priority = JSON.parse(readFileSync(join(rootDir, 'scripts/priority.json'), 'utf8'));
+  const manifest = generateManifest();
+
+  const { unique, filteredIncompatibleCount } = buildCandidates(manifest, priority);
+  const { selected, usedSlots } = selectMappings(unique, priority);
+
+  const svgCache = new Map();
+  const writtenFiles = new Map(); // relPath -> sanitized svg text
+
+  const readUpstreamSvg = (iconKey) => {
+    if (svgCache.has(iconKey)) return svgCache.get(iconKey);
+    const def = manifest.iconDefinitions?.[iconKey];
+    if (!def?.iconPath) throw new Error(`Missing iconDefinition for "${iconKey}"`);
+    const fileName = def.iconPath.split('/').pop();
+    const fullPath = join(iconsSrcDir, fileName);
+    if (!existsSync(fullPath)) throw new Error(`Missing upstream SVG file: ${fileName}`);
+    const sanitized = sanitizeSvg(readFileSync(fullPath, 'utf8'), fileName);
+    svgCache.set(iconKey, sanitized);
+    return sanitized;
+  };
+
+  const emitIcon = (iconKey, bucket, fileStem = iconKey) => {
+    const svg = readUpstreamSvg(iconKey);
+    const safeStem = fileStem.toLowerCase().replace(/[^a-z0-9._-]/g, '-');
+    const relPath = `icons/${bucket}/${safeStem}.svg`;
+    writtenFiles.set(relPath, svg);
+    return relPath;
+  };
+
+  const resolveVariantPair = (darkKey, lightKey, bucket) => {
+    const darkSvg = readUpstreamSvg(darkKey);
+    const darkPath = emitIcon(darkKey, bucket, darkKey);
+    if (lightKey && lightKey !== darkKey && manifest.iconDefinitions?.[lightKey]?.iconPath) {
+      const lightSvg = readUpstreamSvg(lightKey);
+      if (lightSvg !== darkSvg) {
+        const stem = lightKey.endsWith('_light')
+          ? `${lightKey.slice(0, -6)}-light`
+          : lightKey;
+        const lightPath = emitIcon(lightKey, bucket, stem);
+        return { darkPath, lightPath, substituted: true };
+      }
+    }
+    return { darkPath, lightPath: darkPath, substituted: false };
+  };
+
+  const defaultFile = resolveVariantPair(manifest.file ?? 'file', `${manifest.file ?? 'file'}_light`, 'files');
+  const defaultFolder = resolveVariantPair(manifest.folder ?? 'folder', `${manifest.folder ?? 'folder'}_light`, 'folders');
+  const defaultFolderOpen = resolveVariantPair(
+    manifest.folderExpanded ?? 'folder-open',
+    `${manifest.folderExpanded ?? 'folder-open'}_light`,
+    'folders',
+  );
+
+  const darkTheme = {
+    schemaVersion: 1,
+    icons: {
+      file: defaultFile.darkPath,
+      folder: defaultFolder.darkPath,
+      'folder-open': defaultFolderOpen.darkPath,
+    },
+    fileNames: {},
+    fileExtensions: {},
+    folderNames: {},
+    folderNamesExpanded: {},
+  };
+
+  const lightTheme = {
+    schemaVersion: 1,
+    icons: {
+      file: defaultFile.lightPath,
+      folder: defaultFolder.lightPath,
+      'folder-open': defaultFolderOpen.lightPath,
+    },
+    fileNames: {},
+    fileExtensions: {},
+    folderNames: {},
+    folderNamesExpanded: {},
+  };
+
+  const lightOverrides = new Set();
+  const sortedEntries = [...selected.values()].sort(
+    (a, b) => compareAscii(a.key, b.key) || compareAscii(a.kind, b.kind),
+  );
+  for (const item of sortedEntries) {
+    if (item.kind === 'ext') {
+      const pair = resolveVariantPair(item.icon, item.lightIcon, 'files');
+      darkTheme.fileExtensions[item.key] = pair.darkPath;
+      lightTheme.fileExtensions[item.key] = pair.lightPath;
+      if (pair.substituted) lightOverrides.add(pair.lightPath);
+    } else if (item.kind === 'name') {
+      const pair = resolveVariantPair(item.icon, item.lightIcon, 'files');
+      darkTheme.fileNames[item.key] = pair.darkPath;
+      lightTheme.fileNames[item.key] = pair.lightPath;
+      if (pair.substituted) lightOverrides.add(pair.lightPath);
+    } else if (item.kind === 'folder') {
+      const closedPair = resolveVariantPair(item.icon, item.lightIcon, 'folders');
+      const openPair = resolveVariantPair(item.openIcon, item.openLightIcon, 'folders');
+      darkTheme.folderNames[item.key] = closedPair.darkPath;
+      darkTheme.folderNamesExpanded[item.key] = openPair.darkPath;
+      lightTheme.folderNames[item.key] = closedPair.lightPath;
+      lightTheme.folderNamesExpanded[item.key] = openPair.lightPath;
+      if (closedPair.substituted) lightOverrides.add(closedPair.lightPath);
+      if (openPair.substituted) lightOverrides.add(openPair.lightPath);
+    }
+  }
+
+  const countRefs = (theme) => [
+    ...Object.values(theme.icons),
+    ...Object.values(theme.fileNames),
+    ...Object.values(theme.fileExtensions),
+    ...Object.values(theme.folderNames),
+    ...Object.values(theme.folderNamesExpanded),
+  ];
+
+  const outputs = new Map();
+  for (const [name, theme] of [
+    ['icons/theme.json', darkTheme],
+    ['icons/theme-light.json', lightTheme],
+  ]) {
+    const json = JSON.stringify(theme, null, 2) + '\n';
+    const jsonBytes = Buffer.byteLength(json, 'utf8');
+    const refs = countRefs(theme);
+    const uniqueRefs = [...new Set(refs)];
+    const totalSvgBytes = uniqueRefs.reduce(
+      (sum, ref) => sum + Buffer.byteLength(writtenFiles.get(ref), 'utf8'),
+      0,
+    );
+    if (jsonBytes > MAX_THEME_JSON_BYTES) {
+      throw new Error(`${name} exceeds ${MAX_THEME_JSON_BYTES} bytes (${jsonBytes})`);
+    }
+    if (refs.length > MAX_MAPPINGS) {
+      throw new Error(`${name} exceeds ${MAX_MAPPINGS} mappings (${refs.length})`);
+    }
+    if (uniqueRefs.length > MAX_UNIQUE_SVGS) {
+      throw new Error(`${name} exceeds ${MAX_UNIQUE_SVGS} unique SVGs (${uniqueRefs.length})`);
+    }
+    if (totalSvgBytes > MAX_THEME_SVG_TOTAL_BYTES) {
+      throw new Error(`${name} SVGs exceed ${MAX_THEME_SVG_TOTAL_BYTES} bytes (${totalSvgBytes})`);
+    }
+    outputs.set(name, json);
+  }
+
+  for (const [relPath, svg] of writtenFiles.entries()) {
+    outputs.set(relPath, svg);
+  }
+
+  const folderCount = Object.keys(darkTheme.folderNames).length;
+  const extCount = Object.keys(darkTheme.fileExtensions).length;
+  const nameCount = Object.keys(darkTheme.fileNames).length;
+  const darkUniqueCount = new Set(countRefs(darkTheme)).size;
+  const lightUniqueCount = new Set(countRefs(lightTheme)).size;
+  const omitted = [...unique.values()]
+    .filter((c) => !selected.has(`${c.kind}:${c.key}`))
+    .sort((a, b) => compareAscii(a.kind, b.kind) || compareAscii(a.key, b.key));
+  const kindLabel = { ext: 'Extension', name: 'File name', folder: 'Folder name (paired)' };
+  const omittedRows = omitted.map((c) => `| ${kindLabel[c.kind]} | \`${c.key}\` | \`${c.icon}\` |`);
+
+  const coverage = [
+    '# Coverage',
+    '',
+    `Generated by \`scripts/build-icons.mjs\` from [\`material-icon-theme\`](https://www.npmjs.com/package/material-icon-theme) \`${upstreamPkg.version}\`${lockedMeta.integrity ? ` (\`${lockedMeta.integrity.slice(0, 24)}…\`)` : ''}.`,
+    '',
+    `Orca allows at most ${MAX_MAPPINGS} mappings per icon theme. Both \`icons/theme.json\` (Default) and \`icons/theme-light.json\` (Light) share the same ${usedSlots} mappings:`,
+    '',
+    `- 3 generic slots: \`file\`, \`folder\`, \`folder-open\``,
+    `- ${extCount} file extensions (including \`.canvas\` and \`.base\`)`,
+    `- ${nameCount} exact file names`,
+    `- ${folderCount} paired folder names (${folderCount * 2} slots: closed + expanded)`,
+    `- ${darkUniqueCount} unique SVGs in Default theme, ${lightUniqueCount} unique SVGs in Light theme (${lightOverrides.size} distinct light-mode SVG substitutions)`,
+    '',
+    `Note: The table below lists only Orca-compatible upstream candidates. Another ${filteredIncompatibleCount} upstream entries (such as directory-scoped paths containing \`/\` like \`.config/graphqlrc\`, or non-portable extension keys) are excluded beforehand by Orca's schema rules.`,
+    '',
+    `To adjust which names are kept within the ${MAX_MAPPINGS}-mapping budget, edit \`scripts/priority.json\` and run \`npm run build\`.`,
+    '',
+    `## Not mapped (${omitted.length})`,
+    '',
+    '| Kind | Name | Upstream icon |',
+    '| --- | --- | --- |',
+    ...omittedRows,
+    '',
+  ].join('\n');
+
+  outputs.set('COVERAGE.md', coverage);
+
+  const sortedOutputs = [...outputs.entries()].sort((a, b) => compareAscii(a[0], b[0]));
+  for (const [relPath, content] of sortedOutputs) {
+    const dest = join(outDir, relPath);
+    mkdirSync(dirname(dest), { recursive: true });
+    writeFileSync(dest, content, 'utf8');
+  }
+
+  return {
+    usedSlots,
+    extCount,
+    nameCount,
+    folderCount,
+    darkUniqueCount,
+    lightUniqueCount,
+    lightSubstitutions: lightOverrides.size,
+    totalWrittenSvgs: writtenFiles.size,
+    omittedCount: omitted.length,
+    filteredIncompatibleCount,
+    upstreamVersion: upstreamPkg.version,
+  };
+}
+
+function listFilesRecursive(baseDir, subdir = '') {
+  const full = subdir ? join(baseDir, subdir) : baseDir;
+  if (!existsSync(full)) return [];
+  const results = [];
+  for (const entry of readdirSync(full).sort(compareAscii)) {
+    const rel = subdir ? `${subdir}/${entry}` : entry;
+    const st = statSync(join(baseDir, rel));
+    if (st.isDirectory()) results.push(...listFilesRecursive(baseDir, rel));
+    else results.push(rel);
+  }
+  return results;
+}
+
+function checkGenerated(expectedRoot) {
+  const expectedIcons = listFilesRecursive(expectedRoot, 'icons');
+  const actualIcons = listFilesRecursive(rootDir, 'icons');
+  const expectedSet = new Set([...expectedIcons, 'COVERAGE.md']);
+  const actualSet = new Set([
+    ...actualIcons,
+    ...(existsSync(join(rootDir, 'COVERAGE.md')) ? ['COVERAGE.md'] : []),
   ]);
 
-const generatedNames = namesIn(output, /export const (\w+)/g);
-const declaredNames = namesIn(declSrc, /export declare const (\w+)/g);
-
-const undeclared = [...generatedNames].filter((n) => !declaredNames.has(n));
-const stale = [...declaredNames].filter((n) => !generatedNames.has(n));
-
-if (undeclared.length || stale.length) {
-  console.error('\n❌ src/icon-data.d.ts is out of sync with the generated module.');
-  if (undeclared.length) console.error(`   Generated but not declared: ${undeclared.join(', ')}`);
-  if (stale.length) console.error(`   Declared but not generated: ${stale.join(', ')}`);
-  console.error('   Update the declaration — it is what fresh clones type-check against.\n');
-  process.exit(1);
+  const diffs = [];
+  for (const rel of expectedSet) {
+    if (!actualSet.has(rel)) {
+      diffs.push(`missing: ${rel}`);
+      continue;
+    }
+    const a = readFileSync(join(rootDir, rel));
+    const b = readFileSync(join(expectedRoot, rel));
+    if (!a.equals(b)) diffs.push(`modified: ${rel}`);
+  }
+  for (const rel of actualSet) {
+    if (!expectedSet.has(rel)) diffs.push(`unexpected: ${rel}`);
+  }
+  return diffs;
 }
 
-const mappings =
-  Object.keys(extKeys).length +
-  Object.keys(nameKeys).length +
-  Object.keys(folderKeys).length +
-  Object.keys(folderOpenKeys).length;
+function main() {
+  const args = process.argv.slice(2);
+  const checkMode = args.includes('--check');
 
-console.log(
-  `✅ Generated src/icon-data.ts\n` +
-  `   ${Object.keys(extKeys).length} extension mappings\n` +
-  `   ${Object.keys(nameKeys).length} filename mappings\n` +
-  `   ${Object.keys(folderKeys).length} folder mappings (+ ${Object.keys(folderOpenKeys).length} expanded)\n` +
-  `   ${Object.keys(registry).length} unique SVGs (${mappings} mappings before dedup)`
-);
+  if (checkMode) {
+    const tempDir = mkdtempSync(join(tmpdir(), 'orca-material-icon-theme-check-'));
+    try {
+      const stats = generateArtifacts(tempDir);
+      const diffs = checkGenerated(tempDir);
+      if (diffs.length > 0) {
+        console.error('Generated icon theme artifacts are out of sync:');
+        for (const d of diffs.slice(0, 30)) console.error(`  - ${d}`);
+        if (diffs.length > 30) console.error(`  ... and ${diffs.length - 30} more`);
+        process.exit(1);
+      }
+      console.log(
+        `Verified generated artifacts (${stats.usedSlots} mappings, ${stats.totalWrittenSvgs} SVGs, ${stats.lightSubstitutions} light overrides).`,
+      );
+    } finally {
+      rmSync(tempDir, { recursive: true, force: true });
+    }
+    return;
+  }
+
+  rmSync(join(rootDir, 'icons'), { recursive: true, force: true });
+  const stats = generateArtifacts(rootDir);
+  console.log(
+    `Built Orca Material Icon Theme from material-icon-theme@${stats.upstreamVersion}\n` +
+      `  ${stats.usedSlots}/${MAX_MAPPINGS} mappings: 3 default + ${stats.extCount} extensions + ${stats.nameCount} file names + ${stats.folderCount} paired folders (${stats.folderCount * 2} slots)\n` +
+      `  ${stats.totalWrittenSvgs} unique SVG files (${stats.darkUniqueCount} dark refs, ${stats.lightUniqueCount} light refs, ${stats.lightSubstitutions} light substitutions)\n` +
+      `  ${stats.omittedCount} Orca-compatible upstream mappings omitted, ${stats.filteredIncompatibleCount} incompatible upstream entries filtered (see ${relative(rootDir, join(rootDir, 'COVERAGE.md'))})`,
+  );
+}
+
+const isEntry =
+  process.argv[1] &&
+  resolve(process.argv[1]) === resolve(fileURLToPath(import.meta.url));
+if (isEntry) main();

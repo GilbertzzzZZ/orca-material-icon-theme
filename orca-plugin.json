@@ -1,0 +1,34 @@
+{
+  "$schema": "https://raw.githubusercontent.com/stablyai/orca/main/docs/schemas/plugins/orca-plugin.v2.schema.json",
+  "manifestVersion": 2,
+  "execution": "data",
+  "id": "material-icon-theme",
+  "name": "Material Icon Theme",
+  "version": "1.0.0",
+  "description": "Material Design file and folder icons for Orca, powered by Material Icon Theme with Default and Light variants.",
+  "author": {
+    "name": "GilbertzzzZZ",
+    "url": "https://github.com/GilbertzzzZZ"
+  },
+  "license": "MIT",
+  "repository": "https://github.com/GilbertzzzZZ/orca-material-icon-theme",
+  "homepage": "https://github.com/GilbertzzzZZ/orca-material-icon-theme",
+  "icon": "logo.png",
+  "engines": {
+    "orca": ">=1.4.246"
+  },
+  "contributes": {
+    "iconThemes": [
+      {
+        "id": "material-icon-theme",
+        "title": "Material Icon Theme",
+        "path": "icons/theme.json"
+      },
+      {
+        "id": "material-icon-theme-light",
+        "title": "Material Icon Theme (Light)",
+        "path": "icons/theme-light.json"
+      }
+    ]
+  }
+}

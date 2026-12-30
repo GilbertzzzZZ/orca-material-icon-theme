@@ -1,18 +1,14 @@
-# Build the plugin, attest its provenance, and publish the files Obsidian installs.
+# Verify upstream provenance and publish a GitHub Release for Orca vX.Y.Z tags.
+# Orca installs plugins directly from committed Git repositories and tags.
 name: Release
 
 on:
   push:
     tags:
-      - '*.*.*'
-  workflow_dispatch:
+      - 'v*.*.*'
 
 permissions:
   contents: write
-  # Required by actions/attest-build-provenance so users can verify these
-  # artifacts were built from this repository.
-  id-token: write
-  attestations: write
 
 jobs:
   release:
@@ -33,20 +29,9 @@ jobs:
         run: node scripts/verify-release.mjs > "$RUNNER_TEMP/release-notes.md"
 
       - run: npm ci
+      - run: npm run build:check
       - run: npm test
-      - run: npm run lint
-      - run: npm run build
 
-      - name: Attest build provenance
-        uses: actions/attest-build-provenance@v2
-        with:
-          subject-path: |
-            main.js
-            manifest.json
-            styles.css
-
-      # Obsidian downloads these three files individually; a zip would just be
-      # an unused extra asset on the release.
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
@@ -55,8 +40,3 @@ jobs:
           target_commitish: ${{ github.sha }}
           body_path: ${{ runner.temp }}/release-notes.md
           generate_release_notes: true
-          fail_on_unmatched_files: true
-          files: |
-            main.js
-            manifest.json
-            styles.css
