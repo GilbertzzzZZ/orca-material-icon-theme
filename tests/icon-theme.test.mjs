@@ -237,10 +237,36 @@ test('sanitizeSvg rejects dangerous inputs and flattens gradients, use tags, and
     () => sanitizeSvg('<svg viewBox="0 0 16 16"><path id="dup" d="M0 0"/><path id="dup" d="M1 1"/></svg>', 'dup-id'),
     /duplicate id/,
   );
+  assert.throws(
+    () => sanitizeSvg('<svg viewBox="0 0 16 16"><title>R & D</title><path d="M0 0"/></svg>', 'bare-amp'),
+    /bare or unterminated "&"/,
+  );
+  assert.throws(
+    () => sanitizeSvg('<svg viewBox="0 0 16 16"><desc>&bad</desc><path d="M0 0"/></svg>', 'bad-ref'),
+    /bare or unterminated "&"/,
+  );
+  assert.throws(
+    () => sanitizeSvg('<svg viewBox="0 0 16 16"><title>&#1;</title><path d="M0 0"/></svg>', 'ctrl-entity'),
+    /invalid XML 1\.0 character entity/,
+  );
+  assert.throws(
+    () => sanitizeSvg('<svg viewBox="0 0 16 16"><title>a]]>b</title><path d="M0 0"/></svg>', 'cdata-end'),
+    /\]\]>/,
+  );
+  assert.throws(
+    () => sanitizeSvg('<svg viewBox="0 0 16 16"><path style="fill:u\\72l(//example.invalid/paint)" d="M0 0"/></svg>', 'css-escape'),
+    /CSS backslash escape/,
+  );
+
+  const gtTitle = sanitizeSvg(
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><title>A > B</title><path d="M0 0"/></svg>',
+    'gt-title',
+  );
+  assertValidOrcaSvg(gtTitle, 'gt-title');
 
   const flattened = sanitizeSvg(
     '<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 16 16">' +
-      '<defs><linearGradient id="base"><stop id="s1" offset="0" stop-color="#000"/><stop offset="1" stop-color="#fff"/></linearGradient>' +
+      '<defs><linearGradient id="base"><stop id = "s1" offset="0" stop-color="#000"/><stop offset="1" stop-color="#fff"/></linearGradient>' +
       '<linearGradient id="child" xlink:href="#base" x1="0" x2="1"/>' +
       '<path id="p" fill="#fff" d="M1 1h2v2H1z"/></defs>' +
       '<path fill="url(#child)" d="M0 0h16v16H0z"/><use xlink:href="#p" x="4" y="2" transform="scale(2)"/></svg>',

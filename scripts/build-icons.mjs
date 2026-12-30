@@ -119,39 +119,81 @@ function isSafeEntryName(name) {
   );
 }
 
+const CSS_PAINT_ATTRS = new Set([
+  'style',
+  'fill',
+  'stroke',
+  'stop-color',
+  'color',
+  'clip-path',
+  'mask',
+]);
+
+function isValidXml10Char(code) {
+  return (
+    code === 0x9 ||
+    code === 0xa ||
+    code === 0xd ||
+    (code >= 0x20 && code <= 0xd7ff) ||
+    (code >= 0xe000 && code <= 0xfffd) ||
+    (code >= 0x10000 && code <= 0x10ffff)
+  );
+}
+
 /**
  * Decodes XML 1.0 character references (&#...;, &#x...;) and the 5 predefined
- * entities while rejecting any unknown named entity (DTD-free).
+ * entities while rejecting bare "&", unterminated references, unknown named
+ * entities, and characters outside the XML 1.0 Char production.
  */
 export function decodeXmlEntities(text, label = 'svg') {
-  return text.replace(/&([^;\s]+);/g, (full, body) => {
-    if (Object.hasOwn(XML_NAMED_ENTITIES, body)) {
-      return XML_NAMED_ENTITIES[body];
+  let out = '';
+  for (let i = 0; i < text.length;) {
+    const ch = text[i];
+    if (ch === '&') {
+      const semi = text.indexOf(';', i + 1);
+      if (semi === -1) {
+        throw new Error(`${label}: bare or unterminated "&" reference near "${text.slice(i, i + 16)}"`);
+      }
+      const body = text.slice(i + 1, semi);
+      if (!body) {
+        throw new Error(`${label}: empty XML entity "&;"`);
+      }
+      if (Object.hasOwn(XML_NAMED_ENTITIES, body)) {
+        out += XML_NAMED_ENTITIES[body];
+      } else if (body.startsWith('#x') || body.startsWith('#X')) {
+        const hex = body.slice(2);
+        if (!/^[0-9a-fA-F]+$/.test(hex)) {
+          throw new Error(`${label}: malformed hex XML entity "&${body};"`);
+        }
+        const code = Number.parseInt(hex, 16);
+        if (!Number.isInteger(code) || !isValidXml10Char(code)) {
+          throw new Error(`${label}: invalid XML 1.0 character entity "&${body};"`);
+        }
+        out += String.fromCodePoint(code);
+      } else if (body.startsWith('#')) {
+        const dec = body.slice(1);
+        if (!/^[0-9]+$/.test(dec)) {
+          throw new Error(`${label}: malformed decimal XML entity "&${body};"`);
+        }
+        const code = Number.parseInt(dec, 10);
+        if (!Number.isInteger(code) || !isValidXml10Char(code)) {
+          throw new Error(`${label}: invalid XML 1.0 character entity "&${body};"`);
+        }
+        out += String.fromCodePoint(code);
+      } else {
+        throw new Error(`${label}: unsupported XML entity "&${body};"`);
+      }
+      i = semi + 1;
+      continue;
     }
-    if (body.startsWith('#x') || body.startsWith('#X')) {
-      const hex = body.slice(2);
-      if (!/^[0-9a-fA-F]+$/.test(hex)) {
-        throw new Error(`${label}: malformed hex XML entity "${full}"`);
-      }
-      const code = Number.parseInt(hex, 16);
-      if (!Number.isInteger(code) || code <= 0 || code > 0x10ffff) {
-        throw new Error(`${label}: out-of-range XML entity "${full}"`);
-      }
-      return String.fromCodePoint(code);
+    const code = text.codePointAt(i);
+    if (!isValidXml10Char(code)) {
+      throw new Error(`${label}: invalid XML 1.0 character U+${code.toString(16).toUpperCase()}`);
     }
-    if (body.startsWith('#')) {
-      const dec = body.slice(1);
-      if (!/^[0-9]+$/.test(dec)) {
-        throw new Error(`${label}: malformed decimal XML entity "${full}"`);
-      }
-      const code = Number.parseInt(dec, 10);
-      if (!Number.isInteger(code) || code <= 0 || code > 0x10ffff) {
-        throw new Error(`${label}: out-of-range XML entity "${full}"`);
-      }
-      return String.fromCodePoint(code);
-    }
-    throw new Error(`${label}: unsupported XML entity "${full}"`);
-  });
+    out += String.fromCodePoint(code);
+    i += code > 0xffff ? 2 : 1;
+  }
+  return out;
 }
 
 function parseAttributesStrict(attrString, label) {
@@ -264,8 +306,8 @@ export function validateSvgXmlStructure(svg, label = 'svg') {
     }
 
     const textBefore = svg.slice(pos, lt);
-    if (textBefore.includes('>')) {
-      throw new Error(`${label}: stray ">" in text content`);
+    if (textBefore.includes(']]>')) {
+      throw new Error(`${label}: forbidden "]]>" sequence in text content`);
     }
     if (stack.length === 0 && textBefore.trim().length > 0) {
       throw new Error(`${label}: unexpected text outside root element`);
@@ -369,6 +411,9 @@ export function validateSvgXmlStructure(svg, label = 'svg') {
       }
 
       const decodedValue = decodeXmlEntities(value, label);
+      if (CSS_PAINT_ATTRS.has(name) && decodedValue.includes('\\')) {
+        throw new Error(`${label}: CSS backslash escape in attribute "${name}" is forbidden`);
+      }
       if (/javascript:|expression\s*\(|https?:|data:|[<>]/i.test(decodedValue)) {
         throw new Error(`${label}: unsafe value in attribute "${name}"`);
       }
@@ -465,7 +510,7 @@ function inlineStyleRules(svg) {
 }
 
 function stripChildIds(fragment) {
-  return fragment.replace(/\s+id=(?:"[^"]*"|'[^']*')/g, '');
+  return fragment.replace(/\s+id\s*=\s*(?:"[^"]*"|'[^']*')/g, '');
 }
 
 function flattenGradientHrefs(svg, label) {
