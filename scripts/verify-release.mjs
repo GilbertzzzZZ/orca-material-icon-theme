@@ -38,11 +38,13 @@ export function verifyRelease(context, { github = githubJson, registry = npmJson
   const { ref, sha, head, repository, pkg, manifest, lock } = context;
   assert.ok(ref?.startsWith('refs/tags/'), '必须从版本标签触发发布');
   const tag = ref.slice('refs/tags/'.length);
-  assert.match(tag, stableVersion, '插件标签必须为 x.y.z 格式的正式版本');
+  assert.ok(tag.startsWith('v'), 'Orca 插件发布标签必须以 v 开头（例如 v1.0.0）');
+  const pluginVersion = tag.slice(1);
+  assert.match(pluginVersion, stableVersion, '插件标签必须为 vx.y.z 格式的正式版本');
   assert.match(sha ?? '', commitSha, '发布必须提供完整提交标识');
   assert.equal(head, sha, '实际构建提交与触发发布的提交不一致');
-  assert.equal(pkg.version, tag, 'package.json 版本与发布标签不一致');
-  assert.equal(manifest.version, tag, 'manifest.json 版本与发布标签不一致');
+  assert.equal(pkg.version, pluginVersion, 'package.json 版本与发布标签不一致');
+  assert.equal(manifest.version, pluginVersion, 'orca-plugin.json 版本与发布标签不一致');
 
   const locked = lock.packages?.[`node_modules/${packageName}`];
   const version = locked?.version;
@@ -65,20 +67,36 @@ export function verifyRelease(context, { github = githubJson, registry = npmJson
   assert.equal(metadata.dist?.tarball, locked.resolved, '上游发布包地址与锁文件不一致');
   assert.equal(metadata.dist?.integrity, locked.integrity, '上游发布包完整性校验值与锁文件不一致');
 
-  return { tag, sha, repository, upstreamTag, upstreamSha, version, resolved: locked.resolved, integrity: locked.integrity };
+  return {
+    tag,
+    pluginVersion,
+    sha,
+    repository,
+    upstreamTag,
+    upstreamSha,
+    version,
+    resolved: locked.resolved,
+    integrity: locked.integrity,
+  };
 }
 
 export function releaseNotes(source) {
   return [
-    '## 发布来源',
+    '## Release Source',
     '',
-    `> 插件 ${source.tag} 使用经过核验的上游正式发布版本。`,
+    `> Plugin \`${source.tag}\` is built deterministically from a verified upstream release.`,
     '',
-    `- 本仓库提交：[${source.sha}](https://github.com/${source.repository}/commit/${source.sha})`,
-    `- 上游版本：[${packageName}@${source.version}](https://github.com/${upstreamRepository}/releases/tag/${source.upstreamTag})`,
-    `- 上游提交：[${source.upstreamSha}](https://github.com/${upstreamRepository}/commit/${source.upstreamSha})`,
-    `- 上游发布包：[下载](${source.resolved})`,
-    `- 发布包完整性校验值：\`${source.integrity}\``,
+    `- Repository commit: [\`${source.sha.slice(0, 7)}\`](https://github.com/${source.repository}/commit/${source.sha})`,
+    `- Upstream package: [\`${packageName}@${source.version}\`](https://github.com/${upstreamRepository}/releases/tag/${source.upstreamTag})`,
+    `- Upstream commit: [\`${source.upstreamSha.slice(0, 7)}\`](https://github.com/${upstreamRepository}/commit/${source.upstreamSha})`,
+    `- Upstream tarball: [download](${source.resolved})`,
+    `- Tarball integrity: \`${source.integrity}\``,
+    '',
+    'Install directly in Orca:',
+    '',
+    '```sh',
+    `orca plugin install ${source.repository}@${source.tag}`,
+    '```',
     '',
     '---',
     '',
@@ -94,7 +112,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
       head: command('git', ['rev-parse', 'HEAD']),
       repository: process.env.GITHUB_REPOSITORY,
       pkg: json('package.json'),
-      manifest: json('manifest.json'),
+      manifest: json('orca-plugin.json'),
       lock: json('package-lock.json'),
     });
     process.stdout.write(releaseNotes(source));

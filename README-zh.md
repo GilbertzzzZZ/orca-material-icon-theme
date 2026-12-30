@@ -1,172 +1,85 @@
-<!-- markdownlint-disable -->
-
 <p align="center">
-  <img src="logo.png" alt="logo" width="120">
+  <img src="logo.png" alt="Material Icon Theme logo" width="112" height="112" />
 </p>
 
-<h1 align="center">Material Icon Theme</h1>
+<h1 align="center">Material Icon Theme for Orca</h1>
 
-<p align="center"><em>为 Obsidian 打造的 Material Design 图标</em></p>
+<p align="center"><em>为 Orca 打造的 Material Design 文件与文件夹图标主题 —— 内置默认与浅色双变体，零权限即装即用</em></p>
 
 <p align="center">
-  <a href="https://github.com/GilbertzzzZZ/obsidian-material-icon-theme/releases"><img src="https://img.shields.io/github/v/release/GilbertzzzZZ/obsidian-material-icon-theme?style=for-the-badge&colorA=263238&colorB=4CAF50&label=VERSION" alt="Release"></a>
-  <a href="https://github.com/GilbertzzzZZ/obsidian-material-icon-theme"><img src="https://img.shields.io/badge/Icons-1126-43A047?style=for-the-badge&colorA=263238&colorB=43A047" alt="Icons"></a>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-1976D2?style=for-the-badge&colorA=263238&colorB=1976D2" alt="License"></a>
+  <a href="https://github.com/GilbertzzzZZ/orca-material-icon-theme/releases"><img src="https://img.shields.io/badge/version-1.0.0-4CAF50?style=flat-square&labelColor=263238" alt="Version" /></a>
+  <img src="https://img.shields.io/badge/Orca-%E2%89%A51.4.246-1976D2?style=flat-square&labelColor=263238" alt="Orca >= 1.4.246" />
+  <img src="https://img.shields.io/badge/execution-data%20only-43A047?style=flat-square&labelColor=263238" alt="Data only" />
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-1976D2?style=flat-square&labelColor=263238" alt="MIT License" /></a>
 </p>
 
 <p align="center"><a href="README.md">English</a> | <b>简体中文</b></p>
 
-<br />
+---
 
-<p align="center">
-  <img src="docs/screenshots/file-explorer.png" alt="文件浏览器中的 Material 图标" width="480" />
-</p>
+## 特性
 
-### 文件图标
+- **单主题满额 512 项精选映射**（贴合 Orca 上限）：
+  - 3 个默认槽位（`file`、`folder`、`folder-open`）
+  - 202 个文件扩展名（含 `d.ts`、`test.ts`、`gitlab-ci.yml` 等多段后缀，以及知识库常用的 `.canvas` 与 `.base`）
+  - 115 个精确文件名（`package.json`、`tsconfig.json`、`Dockerfile`、`Makefile`、`README.md`、`AGENTS.md`、`CLAUDE.md`、`CODEOWNERS`、`.env.local` 等）
+  - 96 组**成对**文件夹图标（共 192 个槽位：每个目录均含闭合态与展开态 SVG，展开不会退回通用文件夹）
+- **同一插件提供双主题变体**：
+  - **Material Icon Theme**（`material-icon-theme`）：默认（适配深色背景）图标
+  - **Material Icon Theme (Light)**（`material-icon-theme-light`）：复用中性 SVG，并针对浅色背景切换上游 `*_light` 图标（共 17 个独立浅色 SVG、21 处映射替换，覆盖 `vercel.json`、`next.config.*`、`turbo.json`、`pnpm-lock.yaml`、`bun.lock`、`deno.json`、`.toml`、`.cursor`、`.idea` 等）
+- **零运行时代码、零权限弹窗**：纯声明式 `execution: "data"` 插件，所有 SVG 已在构建期按 Orca 渲染器白名单规范化并随仓库提交。
+- **上游来源可追溯**：由锁定版本的 `material-icon-theme@5.38.1` 确定性生成。
 
-<details><summary>🏞️ <b>查看全部文件图标</b></summary><br/><img src="docs/images/fileIcons.png" alt="文件图标"></details>
+## 安装
 
-### 文件夹图标
+要求 Orca `>= 1.4.246`。
 
-<details><summary>🏞️ <b>查看全部文件夹图标</b></summary><br/><img src="docs/images/folderIcons.png" alt="文件夹图标"></details>
-
-<br />
-
-## 目录
-
-- [功能](#功能)
-- [快速开始](#快速开始)
-- [自定义](#自定义)
-- [图标匹配规则](#图标匹配规则)
-- [开发](#开发)
-- [图标来源](#图标来源)
-- [参与贡献](#参与贡献)
-- [许可证](#许可证)
-
-## 功能
-
-- 为 Obsidian 文件浏览器提供 Material Design 文件与文件夹图标
-- 1126 个图标，覆盖 2135 个文件名、1379 个扩展名和 269 个文件夹名
-- 通过可搜索的图标选择器自定义图标关联
-- 文件图标与文件夹图标可独立开关
-- 设置界面支持 10 种语言
-- 开箱即用，并实时跟随明暗主题切换
-
-## 快速开始
-
-> 需要 Obsidian 1.13.0 或更高版本。
-
-1. **安装插件**<br>
-  从 [Releases](https://github.com/GilbertzzzZZ/obsidian-material-icon-theme/releases) 下载 `main.js`、`manifest.json`、`styles.css`，放进 `.obsidian/plugins/material-icon-theme/`。
-
-2. **启用插件**<br>
-  打开 **设置 → 第三方插件**，开启 **Material Icon Theme**。
-
-3. **享用新图标**<br>
-  文件浏览器会立即生效，无需重启。
-
-> Release tag 与 `manifest.json` 完全一致（例如 `1.0.0`，不带 `v` 前缀），这是 Obsidian 的要求。
-
-### 从源码构建
-
-```bash
-git clone https://github.com/GilbertzzzZZ/obsidian-material-icon-theme.git
-cd obsidian-material-icon-theme
-npm ci
-npm run build
-cp main.js manifest.json styles.css /你的库路径/.obsidian/plugins/material-icon-theme/
+```sh
+orca plugin install GilbertzzzZZ/orca-material-icon-theme
 ```
 
-## 自定义
+安装后打开 **Settings → Appearance → Icon theme**，选择 **Material Icon Theme** 或 **Material Icon Theme (Light)** 即可生效。
 
-所有选项都在 **设置 → Material Icon Theme** 中。
+### 本地目录开发加载
 
-<p align="center">
-  <img src="docs/screenshots/settings.png" alt="设置" width="480" />
-</p>
-
-### 文件与文件夹图标开关
-
-文件图标和文件夹图标可以分别开关。关闭其中一项，对应部分会交还给主题自带的图标。
-
-### 自定义图标关联
-
-把任意扩展名映射到图标库中的任意图标。启用后，自定义规则优先于所有内置匹配。
-
-<p align="center">
-  <img src="docs/screenshots/custom-rule.png" alt="添加自定义规则" width="480" />
-</p>
-
-填写扩展名时不带前面的点（`vue`、`rs`、`myext`），然后选择图标。复合扩展名同样支持——`d.ts` 的规则优先于 `ts`。
-
-选择时可以按名称搜索完整图标库：
-
-<p align="center">
-  <img src="docs/screenshots/icon-picker.png" alt="图标选择器" width="480" />
-</p>
-
-### 界面语言
-
-设置界面提供 English、简体中文、繁體中文、日本語、한국어、Deutsch、Français、Español、Русский、Português，可在设置页顶部随时切换。
-
-## 图标匹配规则
-
-文件按以下顺序匹配，命中即停：
-
-| 优先级 | 规则 | 示例 |
-|---|---|---|
-| 1 | 自定义规则（启用时） | `myext` → 你指定的任意图标 |
-| 2 | 带目录的文件名 | `.config/prettierrc`、`.github/FUNDING.yml` |
-| 3 | 精确文件名 | `CLAUDE.md`、`Makefile`、`docker-compose.yml` |
-| 4 | 最长匹配的扩展名 | `d.ts` 优先于 `ts` |
-| 5 | 默认文件图标 | 未命中的其余文件 |
-
-文件夹按名称查表匹配，查不到时回退到通用文件夹图标。展开与折叠时会自动切换对应状态的图标。
-
-匹配全程不区分大小写，`CLAUDE.md` 与 `claude.md` 结果一致。
-
-## 开发
-
-```bash
-npm ci
-npm test              # 回归测试
-npm run dev           # watch 模式（不会重新生成图标数据）
-npm run build         # 完整生产构建
-npm run build-icons   # 仅重新生成 src/icon-data.ts
+```sh
+git clone https://github.com/GilbertzzzZZ/orca-material-icon-theme.git
+cd orca-material-icon-theme
+orca plugin dev load .
 ```
 
-| 路径 | 用途 |
-|------|------|
-| `src/main.ts` | 插件逻辑 |
-| `src/icon-data.ts` | 生成的图标注册表与查找表 |
-| `scripts/build-icons.mjs` | 从 `material-icon-theme` 提取 SVG → `src/icon-data.ts` |
-| `styles.css` | 图标与设置界面样式 |
+卸载临时开发加载：
 
-`src/icon-data.ts` 是自动生成的，**不要**手改。要添加上游没有的映射，请修改 `scripts/build-icons.mjs` 末尾的自定义区块，然后重新运行 `npm run build-icons`。
+```sh
+orca plugin dev unload local.material-icon-theme
+```
 
-`main.js` 和 `src/icon-data.ts` 都已被 gitignore，克隆后需先运行 `npm run build`。
+## 与 VS Code / Obsidian 版本的差异
 
-## 图标来源
+Orca 图标主题采用静态声明式资源包机制，存在明确的安全与体积上限：
 
-图标素材来自 [Material Icon Theme](https://github.com/material-extensions/vscode-material-icon-theme)，通过 [`material-icon-theme`](https://www.npmjs.com/package/material-icon-theme) npm 包引入；该项目的素材又源自：
+- **单主题最多 512 项映射**：通过 [`scripts/priority.json`](scripts/priority.json) 优先收录高频目录、扩展名与配置文件，剩余预算按独立图标轮转补齐；未收录的 Orca 兼容条目见 [`COVERAGE.md`](COVERAGE.md)。
+- **文件夹严格成对**：Orca 展开态按 `folderNamesExpanded ?? icons['folder-open'] ?? folderNames` 解析，因此每个文件夹同时占用 2 个槽位（闭合 + 展开）。
+- **不支持目录限定文件名与根文件夹槽位**：Orca 禁止 `fileNames` 包含 `/` 与 `\`，也没有 `rootFolderNames` 字段。
+- **无运行时设置页与自定义规则 UI**：纯数据插件不执行脚本；如需调整映射，请修改 `scripts/priority.json` 后重新构建。
+- **SVG 构建期规范化**：自动展平 `<use>` 与渐变 `xlink:href`，剥离白名单外元数据属性，并确保每个 SVG 包含 `xmlns` 与有效数值 `viewBox`。
 
-- [Material Design Icons](https://pictogrammers.com/library/mdi/)
-- [Material Symbols](https://fonts.google.com/icons)
+完整架构与契约说明见 [`docs/designs/orca-material-icon-theme.md`](docs/designs/orca-material-icon-theme.md)。
 
-## 参与贡献
+## 开发与校验
 
-欢迎提交 Issue 和 Pull Request。
+```sh
+npm ci
+npm run build         # 重新生成 icons/ 与 COVERAGE.md
+npm run build:check   # 校验提交产物是否与构建输出一致
+npm test              # 运行清单、SVG 安全、配对、覆盖率、确定性与发布核验测试
+npm run validate      # 运行 orca plugin validate . --json
+```
 
-开发、测试、上游升级与发布流程见 [CONTRIBUTING.md](CONTRIBUTING.md)。
+上游升级与版本发布流程见 [`CONTRIBUTING.md`](CONTRIBUTING.md)。
 
-- 🐛 **报告问题或申请图标**<br>
-  [提交 Issue](https://github.com/GilbertzzzZZ/obsidian-material-icon-theme/issues)，并附上 Obsidian 版本、插件版本和复现步骤。
+## 致谢与许可
 
-- 💡 **提交改动**<br>
-  [创建 Pull Request](https://github.com/GilbertzzzZZ/obsidian-material-icon-theme/pulls)。
-
-某个文件类型缺图标？通常也值得到[上游](https://github.com/material-extensions/vscode-material-icon-theme/issues)提一份申请，这样所有编辑器都能受益。
-
-## 许可证
-
-[MIT](LICENSE)。随插件分发的图标素材有其上游许可证，见 [NOTICE](NOTICE)。
+- 插件仓库采用 [MIT 许可证](LICENSE)。
+- 内置图标资源（`icons/files/*.svg`、`icons/folders/*.svg`）源自 [`material-icon-theme`](https://www.npmjs.com/package/material-icon-theme)（MIT 许可证），署名信息见 [`NOTICE`](NOTICE)。
+- 插件标志（`logo.svg`、`logo.png`）源自 Philipp Kief / Material Extensions，采用 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) 许可，署名信息见 [`NOTICE`](NOTICE)。
