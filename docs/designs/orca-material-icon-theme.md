@@ -6,7 +6,7 @@ status: active
 
 ## 目标与定位
 
-将 `material-icon-theme` 的 Material Design 文件与文件夹图标集封装为原生 Orca `icon-theme` 插件（插件 ID `material-icon-theme`），为 Orca 文件树提供默认（深色适配）与浅色两套开箱即用的图标主题。
+将 `material-icon-theme` 的 Material Design 文件与文件夹图标集封装为原生 Orca `icon-theme` 插件（插件 ID `material-icon-theme`），为 Orca 文件树提供单一 **Material Icon Theme** 选项，并通过 `currentColor` 单色遮罩自动适配深浅色界面。
 
 插件采用零运行时代码的 `execution: "data"` 声明式架构，所有主题清单与 SVG 资产由构建脚本从锁定的 `material-icon-theme` 正式版本确定性生成并提交入库，用户安装与启用时无需授权任何系统权限，也无需 Orca 代为执行构建命令。
 
@@ -20,6 +20,7 @@ status: active
   - `engines.orca` 至少为 `>=1.4.246`（省略 `publisher` 的最低版本要求）。
   - `icon` 须为静态正方形 PNG/WEBP，尺寸不小于 128×128，体积不超过 256 KB。
   - `contributes.iconThemes` 最多支持 32 套主题，每项包含唯一 `id`、`title` 与相对根目录的 `path`。
+  - 市场展示素材：`cover` 须为静态 PNG/JPEG/WEBP（不小于 800×500、不超过 1,024 KB，`alt` 1–160 字符）；`screenshots` 最多 6 张（不小于 1,280×800、单张不超过 1,536 KB、最长边不超过 4,096 像素，`alt` 1–160 字符、`caption` 1–120 字符、`theme` 可选 `"dark"` 或 `"light"`）；全部图片总体积不超过 8 MiB。
 - **主题 JSON 契约（`schemaVersion: 1`）**：
   - 仅允许 6 个顶层字段：`schemaVersion`、`icons`、`fileNames`、`fileExtensions`、`folderNames`、`folderNamesExpanded`。不支持 VS Code 的 `light` 内嵌对象、`rootFolderNames` 与 `languageIds`。
   - `icons` 槽位仅允许 `file`、`folder`、`folder-open`。
@@ -38,14 +39,22 @@ status: active
   - 宿主渲染器净化函数（`u_`）仅保留白名单属性（并移除含命名空间前缀的属性后再序列化为 `image/svg+xml`），会剥离 `<style>`、`class`、`<use>`、`xlink:href`、`href`、`<filter>`、`<image>`、`<text>`、`<metadata>`、`<!DOCTYPE>`、`<!ENTITY>`、事件属性与外部 `url(...)`，不强制要求数值 `viewBox`。
   - **本仓库构建期强化策略**：除满足宿主安全底线外，额外要求每个输出 SVG 均带根 `xmlns="http://www.w3.org/2000/svg"`、有效数值 `viewBox`、全局唯一 `id`、经 DTD-free XML 结构与实体解码校验，并预先移除非白名单属性，以保证 `background: url(blob) center / contain` 缩放准确且运行时零静默丢失。
 
-## 双主题策略
+## 单主题与深浅色自适应策略
 
-插件通过 `contributes.iconThemes` 同时提供两套独立主题，共用同一套 512 项高优先级键映射与中性 SVG：
+插件通过 `contributes.iconThemes` 仅注册一套主题 `material-icon-theme`（**Material Icon Theme**，指向 `icons/theme.json`），避免在 Orca 的 **Icon theme** 下拉菜单中拆分出多套重复选项：
 
-- `material-icon-theme`（**Material Icon Theme**）：使用上游默认（深色背景适配）图标，写入 `icons/theme.json`。
-- `material-icon-theme-light`（**Material Icon Theme (Light)**）：复用中性 SVG，并在上游 `manifest.light`（或 `*_light` 定义）提供浅色变体且内容确有差异时切换为 `*-light.svg`，写入 `icons/theme-light.json`。
+- **彩色 Material 图标**：保留上游原始配色（343 个 SVG），在深色与浅色界面下均保持清晰辨识度。
+- **单色自适应图标**：当上游默认版本与 `*_light` 版本均为无渐变、无描边的单实心填充且颜色不同时，构建脚本在构建期将其填充改为 `fill="currentColor"`，目前覆盖 5 个文件图标：`icons/files/bashly-settings.svg`、`icons/files/cursor.svg`、`icons/files/deno.svg`、`icons/files/next.svg` 与 `icons/files/vercel.svg`。
+- **Orca 单色遮罩条件**：Orca v1.4.327 渲染器（`u_()` / `l_()`）在整图唯一非 `none` 绘制色为 `currentColor` 且 `defs`/`clipPath`/`mask`/`symbol` 外不存在未填充可绘制图形时，自动切换为 `background-color: currentColor` 加 CSS `mask` 渲染，使单色图标随界面前景色在深浅色模式间自动反色。
 
-两套主题的键集合保持完全一致，确保用户在深浅色间切换时不会丢失任何文件或文件夹映射。
+## 市场展示素材
+
+`docs/_assets/` 保存 Orca 社区插件市场与 README 共用的静态 16:10（1600×1000）PNG 展示图，全部内联使用本仓库 `icons/` 中真实生成的 SVG 资产：
+
+- `docs/_assets/cover.png`：市场封面图，展示成对文件夹、精选文件图标与 `currentColor` 自适应图标。
+- `docs/_assets/dark.png`：深色界面工作区示意（`theme: "dark"`）。
+- `docs/_assets/light.png`：浅色界面工作区示意（`theme: "light"`），体现单主题下 `currentColor` 自动切换为深色墨迹。
+- `docs/_assets/gallery.png`：全部 348 个内置文件夹与文件 SVG 总览。
 
 ## 与 `obsidian-material-icon-theme` 的继承与取舍
 
@@ -55,7 +64,7 @@ status: active
 | 文件夹闭合与展开双态图标 | 完整继承并加固 | 严格成对分配 `folderNames` 与 `folderNamesExpanded`，避免展开态退回通用图标 |
 | 最长复合扩展名与大小写不敏感匹配 | 原生继承 | 由 Orca 渲染器原生实现，构建期统一输出小写键 |
 | `.canvas` 与 `.base` 知识库扩展名映射 | 完整继承 | 通过 `scripts/priority.json` 的 `customExtensions` 映射至 `flow` 与 `database` |
-| 浅色与深色两套清晰度方案 | 原生适配 | 因 Orca 单主题不支持内嵌 `light` 对象，改为并列注册 Default 与 Light 两套主题 |
+| 浅色与深色两套清晰度方案 | 原生适配 | 因 Orca 单主题不支持内嵌 `light` 对象，改用单一主题并将 5 个单色差异图标转为 `currentColor`，由 Orca 自动随深浅色反色 |
 | 全部 3,500+ 规则全量打包 | 裁剪适配 | 受 Orca 单主题 512 映射上限约束，由 `scripts/priority.json` 优先收录高频目录、扩展名与配置文件 |
 | 目录限定文件名（如 `.github/FUNDING.yml`） | 放弃 | Orca `fileNames` 禁止包含路径分隔符 `/` 与 `\` |
 | 根文件夹独立图标槽位 | 放弃 | Orca `iconThemes` schema 不支持 `rootFolderNames` |
@@ -76,11 +85,11 @@ status: active
   - 展平 `<use>` 引用：将 `<use xlink:href="#id" .../>` 替换为 `<g ...>` 包裹对应 `<defs>` 图形内容（移除重复 `id` 并合并原元素属性），并清理不再被引用的 `<defs>` 子元素，避免文件夹图案（如 `folder-cloud-functions`、`folder-css`）被 Orca 剥离。
   - 补全并校验 `xmlns="http://www.w3.org/2000/svg"` 与有效数值 `viewBox`。
   - 对 `<script>`、`<image>`、`<foreignObject>`、`<filter>`、`<text>`、外部 URL、`on*` 属性、超 64 KiB 或白名单外残留元素/属性直接构建失败。
-- **输出**：`icons/theme.json`、`icons/theme-light.json`、`icons/files/*.svg`、`icons/folders/*.svg` 与 `COVERAGE.md`。支持 `--check` 模式按字节校验提交产物与构建输出完全一致。
+- **输出**：`icons/theme.json`、`icons/files/*.svg`、`icons/folders/*.svg` 与 `COVERAGE.md`。支持 `--check` 模式按字节校验提交产物与构建输出完全一致。
 
 ## 质量与验证门禁
 
 1. `npm run build:check`：确保提交入库的 `icons/` 与 `COVERAGE.md` 可由当前锁文件与规则确定性复现。
-2. `npm test`：覆盖清单契约、双主题结构与体积上限、文件夹 100% 成对、精确大小写路径与零孤立 SVG、逐文件 Orca 白名单与安全校验、关键映射与浅色覆盖断言、构建确定性及发布来源核验。
+2. `npm test`：覆盖清单与市场图片契约、单主题结构与体积上限、文件夹 100% 成对、精确大小写路径与零孤立 SVG、逐文件 Orca 白名单与安全校验、`currentColor` 单色判定与转换单测、关键映射断言、跨地区构建确定性及发布来源核验。
 3. `orca plugin validate . --json`：通过 Orca 宿主离线严格校验，确认 `valid: true` 且 `needsApproval: false`。
 4. 实机加载核验：通过 `orca plugin dev load` 加载开发目录，确认 `orca plugin list --json` 识别 `execution: "data"` 与 `types: ["icon-theme"]` 且 `orca plugin logs` 无错误，随后卸载临时加载以保持宿主整洁。

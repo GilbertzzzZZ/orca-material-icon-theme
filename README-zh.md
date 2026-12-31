@@ -4,7 +4,7 @@
 
 <h1 align="center">Material Icon Theme for Orca</h1>
 
-<p align="center"><em>为 Orca 打造的 Material Design 文件与文件夹图标主题 —— 内置默认与浅色双变体，零权限即装即用</em></p>
+<p align="center"><em>为 Orca 打造的 Material Design 文件与文件夹图标主题 —— 单一入口自动适配深浅色，零权限即装即用</em></p>
 
 <p align="center">
   <a href="https://github.com/GilbertzzzZZ/orca-material-icon-theme/releases"><img src="https://img.shields.io/badge/version-1.0.0-4CAF50?style=flat-square&labelColor=263238" alt="Version" /></a>
@@ -15,18 +15,30 @@
 
 <p align="center"><a href="README.md">English</a> | <b>简体中文</b></p>
 
+<p align="center">
+  <img src="docs/_assets/cover.png" alt="Material Icon Theme for Orca 封面，展示成对闭合/展开文件夹图标与精选文件图标" width="100%" />
+</p>
+
 ---
+
+## 效果预览
+
+| 深色主题 | 浅色主题 |
+| --- | --- |
+| ![深色主题工作区](docs/_assets/dark.png) | ![浅色主题工作区](docs/_assets/light.png) |
+
+![内置全部 348 个文件与文件夹图标总览](docs/_assets/gallery.png)
 
 ## 特性
 
-- **单主题满额 512 项精选映射**（贴合 Orca 上限）：
+- **满额 512 项精选映射**（贴合 Orca 上限），内置 **348 个独立 SVG**：
   - 3 个默认槽位（`file`、`folder`、`folder-open`）
   - 202 个文件扩展名（含 `d.ts`、`test.ts`、`gitlab-ci.yml` 等多段后缀，以及知识库常用的 `.canvas` 与 `.base`）
   - 115 个精确文件名（`package.json`、`tsconfig.json`、`Dockerfile`、`Makefile`、`README.md`、`AGENTS.md`、`CLAUDE.md`、`CODEOWNERS`、`.env.local` 等）
   - 96 组**成对**文件夹图标（共 192 个槽位：每个目录均含闭合态与展开态 SVG，展开不会退回通用文件夹）
-- **同一插件提供双主题变体**：
-  - **Material Icon Theme**（`material-icon-theme`）：默认（适配深色背景）图标
-  - **Material Icon Theme (Light)**（`material-icon-theme-light`）：复用中性 SVG，并针对浅色背景切换上游 `*_light` 图标（共 17 个独立浅色 SVG、21 处映射替换，覆盖 `vercel.json`、`next.config.*`、`turbo.json`、`pnpm-lock.yaml`、`bun.lock`、`deno.json`、`.toml`、`.cursor`、`.idea` 等）
+- **单一主题入口，自动适配深浅色界面**：
+  - 在 Orca 的 **Icon theme** 下拉菜单中仅注册 **Material Icon Theme** 一项，切换深浅色模式时无需手动更换图标主题
+  - 对上游深浅色配色不同的单色图标（`vercel.svg`、`next.svg`、`deno.svg`、`cursor.svg`、`bashly-settings.svg`）统一转为 `fill="currentColor"`，由 Orca 原生遮罩机制自动在深色背景显示浅色、在浅色背景显示深色
 - **零运行时代码、零权限弹窗**：纯声明式 `execution: "data"` 插件，所有 SVG 已在构建期按 Orca 渲染器白名单规范化并随仓库提交。
 - **上游来源可追溯**：由锁定版本的 `material-icon-theme@5.38.1` 确定性生成。
 
@@ -34,11 +46,13 @@
 
 要求 Orca `>= 1.4.246`。
 
+可在 Orca 插件市场搜索 **Material Icon Theme** 安装，或直接通过命令行安装：
+
 ```sh
 orca plugin install GilbertzzzZZ/orca-material-icon-theme
 ```
 
-安装后打开 **Settings → Appearance → Icon theme**，选择 **Material Icon Theme** 或 **Material Icon Theme (Light)** 即可生效。
+安装后打开 **Settings → Appearance → Icon theme**，选择 **Material Icon Theme** 即可生效。
 
 ### 本地目录开发加载
 

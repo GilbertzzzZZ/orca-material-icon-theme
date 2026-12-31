@@ -1,7 +1,7 @@
 {
   "name": "orca-material-icon-theme",
   "version": "1.0.0",
-  "description": "Material Design file and folder icons for Orca, powered by Material Icon Theme with Default and Light variants.",
+  "description": "Material Design file and folder icons for Orca, powered by Material Icon Theme with 96 paired open/closed folders and automatic dark/light adaptation.",
   "private": true,
   "type": "module",
   "license": "MIT",

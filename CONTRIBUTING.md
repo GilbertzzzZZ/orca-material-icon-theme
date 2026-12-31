@@ -16,6 +16,7 @@ npm run validate
 - **Mapping priority or custom PKM extensions** — `scripts/priority.json`
 - **Build & SVG sanitization pipeline** — `scripts/build-icons.mjs`
 - **Plugin manifest** — `orca-plugin.json`
+- **Marketplace images** — `docs/_assets/` (`cover.png`, `dark.png`, `light.png`, `gallery.png`; 16:10 static PNGs)
 - **Design documentation** — `docs/designs/orca-material-icon-theme.md`
 
 Do **not** edit generated files under `icons/` or `COVERAGE.md` by hand. Run `npm run build` and commit the regenerated output together with your source changes.
@@ -49,9 +50,12 @@ Do **not** edit generated files under `icons/` or `COVERAGE.md` by hand. Run `np
 
 Orca expects Git release tags in `vX.Y.Z` format (matching `version` in `package.json` and `orca-plugin.json`).
 
-1. Keep `package.json` and `orca-plugin.json` `version` identical on the target commit.
-2. Push tag `vX.Y.Z`. `.github/workflows/release.yml` runs `scripts/verify-release.mjs` to attest upstream provenance, verifies `npm run build:check` and `npm test`, and creates the GitHub Release.
-3. To print an Orca community catalog entry for the committed `HEAD`:
+Orca Community Plugins auto-indexes public GitHub repositories carrying the `orca-plugin` topic without a manual catalog pull request. Because catalog release locks are append-only, published `vX.Y.Z` tags must never be moved once indexed.
+
+1. Keep `package.json` and `orca-plugin.json` `version` identical on the target commit, and ensure `orca-plugin.json`, `icons/`, and `docs/_assets/` pass `npm run validate`.
+2. Push an annotated tag `vX.Y.Z` (`git tag -a vX.Y.Z -m vX.Y.Z && git push origin vX.Y.Z`). `.github/workflows/release.yml` runs `scripts/verify-release.mjs` to attest upstream provenance, verifies `npm run build:check` and `npm test`, and creates the GitHub Release.
+3. Keep the `orca-plugin` topic enabled on the repository so Orca Community Plugins picks up the release automatically.
+4. To print an Orca community catalog entry for the committed `HEAD`:
 
    ```sh
    orca plugin release-entry . --json

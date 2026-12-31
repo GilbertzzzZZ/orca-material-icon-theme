@@ -5,7 +5,7 @@
   "id": "material-icon-theme",
   "name": "Material Icon Theme",
   "version": "1.0.0",
-  "description": "Material Design file and folder icons for Orca, powered by Material Icon Theme with Default and Light variants.",
+  "description": "Material Design file and folder icons for Orca, powered by Material Icon Theme with 96 paired open/closed folders and automatic dark/light adaptation.",
   "author": {
     "name": "GilbertzzzZZ",
     "url": "https://github.com/GilbertzzzZZ"
@@ -14,6 +14,29 @@
   "repository": "https://github.com/GilbertzzzZZ/orca-material-icon-theme",
   "homepage": "https://github.com/GilbertzzzZZ/orca-material-icon-theme",
   "icon": "logo.png",
+  "cover": {
+    "path": "docs/_assets/cover.png",
+    "alt": "Material Icon Theme for Orca showcasing paired open and closed folder icons alongside curated file icons"
+  },
+  "screenshots": [
+    {
+      "path": "docs/_assets/dark.png",
+      "theme": "dark",
+      "alt": "Material Icon Theme in Orca dark theme displaying paired folders, TypeScript files, and auto-adaptive monochrome icons",
+      "caption": "Dark theme workspace with paired open and closed folders and automatic monochrome contrast"
+    },
+    {
+      "path": "docs/_assets/light.png",
+      "theme": "light",
+      "alt": "Material Icon Theme in Orca light theme displaying polyglot project icons with dark-ink currentColor adaptation",
+      "caption": "Same single theme in light mode with automatic currentColor adaptation"
+    },
+    {
+      "path": "docs/_assets/gallery.png",
+      "alt": "Complete icon gallery of all 348 bundled Material Design file and folder SVGs included in the plugin",
+      "caption": "Complete gallery of all 348 bundled file and folder icons"
+    }
+  ],
   "engines": {
     "orca": ">=1.4.246"
   },
@@ -23,11 +46,6 @@
         "id": "material-icon-theme",
         "title": "Material Icon Theme",
         "path": "icons/theme.json"
-      },
-      {
-        "id": "material-icon-theme-light",
-        "title": "Material Icon Theme (Light)",
-        "path": "icons/theme-light.json"
       }
     ]
   }
