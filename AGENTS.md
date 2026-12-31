@@ -4,7 +4,9 @@
 
 ## 架构与约定
 
-- **插件形态**：`execution: "data"` 的零运行时声明式插件，`orca-plugin.json` 使用 manifest v2 且省略 `publisher`（由 Orca 按仓库所有者推导），同时注册 `material-icon-theme`（Default）与 `material-icon-theme-light`（Light）两套主题。
+- **插件形态**：`execution: "data"` 的零运行时声明式插件，`orca-plugin.json` 使用 manifest v2 且省略 `publisher`（由 Orca 按仓库所有者推导），只注册单一主题 `material-icon-theme`（`icons/theme.json`）。
+- **深浅色自适应**：对上游默认与 `*_light` 版本均为单实心填充且配色不同的图标，构建期转为 `fill="currentColor"`，交由 Orca 原生遮罩机制自动随深浅色界面反色（不生成 `icons/theme-light.json` 或 `*-light.svg`）。
+- **市场展示素材**：`docs/_assets/` 存放 1600×1000 静态 PNG（`cover.png`、`dark.png`、`light.png`、`gallery.png`），受 `orca-plugin.json` 与测试套件尺寸及体积校验约束。
 - **生成产物入库**：Orca 从 Git 仓库或标签安装插件时不会代为执行构建，`icons/` 与 `COVERAGE.md` 必须由 `npm run build` 生成后一并提交，禁止手工修改。
 - **文件夹成对约束**：Orca 展开态优先匹配 `folderNamesExpanded`，其次是全局 `icons['folder-open']`，因此 `folderNames` 中的每个目录都必须同时存在于 `folderNamesExpanded`。
 - **SVG 白名单与安全**：所有 SVG 在构建期完成规范化与白名单检查（展平 `<use>` 与渐变 `xlink:href`，剥离非白名单属性，禁止脚本、外部 URL、`<!DOCTYPE>` 与超 64 KiB 文件）。
@@ -19,7 +21,7 @@
 
 ## 动手前先读
 
-- 改构建策略、双主题逻辑或映射规则前，先读 [设计文档](docs/designs/orca-material-icon-theme.md)。
+- 改构建策略、单主题自适应逻辑或映射规则前，先读 [设计文档](docs/designs/orca-material-icon-theme.md)。
 - 升级上游版本或发布标签前，先读 [贡献与发布指南](CONTRIBUTING.md)。
 
 ## 公开边界

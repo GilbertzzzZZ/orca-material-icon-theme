@@ -4,7 +4,7 @@
 
 <h1 align="center">Material Icon Theme for Orca</h1>
 
-<p align="center"><em>Material Design file and folder icons for Orca — Default and Light variants, zero permissions required</em></p>
+<p align="center"><em>Material Design file and folder icons for Orca — single theme with automatic dark/light adaptation, zero permissions required</em></p>
 
 <p align="center">
   <a href="https://github.com/GilbertzzzZZ/orca-material-icon-theme/releases"><img src="https://img.shields.io/badge/version-1.0.0-4CAF50?style=flat-square&labelColor=263238" alt="Version" /></a>
@@ -15,18 +15,30 @@
 
 <p align="center"><b>English</b> | <a href="README-zh.md">简体中文</a></p>
 
+<p align="center">
+  <img src="docs/_assets/cover.png" alt="Material Icon Theme for Orca showcasing paired open and closed folder icons alongside curated file icons" width="100%" />
+</p>
+
 ---
+
+## Screenshots
+
+| Dark theme | Light theme |
+| --- | --- |
+| ![Dark theme workspace](docs/_assets/dark.png) | ![Light theme workspace](docs/_assets/light.png) |
+
+![Complete gallery of all 348 bundled file and folder icons](docs/_assets/gallery.png)
 
 ## Features
 
-- **512 curated mappings per theme** (Orca's per-theme limit):
+- **512 curated mappings** (Orca's per-theme limit) backed by **348 unique SVGs**:
   - 3 generic slots (`file`, `folder`, `folder-open`)
   - 202 file extensions (including compound extensions such as `d.ts`, `test.ts`, `gitlab-ci.yml`, and PKM extensions `.canvas` & `.base`)
   - 115 exact file names (`package.json`, `tsconfig.json`, `Dockerfile`, `Makefile`, `README.md`, `AGENTS.md`, `CLAUDE.md`, `CODEOWNERS`, `.env.local`, and more)
   - 96 **paired** folder icons (192 slots: every folder ships both collapsed and expanded SVGs so expanding never snaps back to a generic folder)
-- **Two theme variants in one plugin**:
-  - **Material Icon Theme** (`material-icon-theme`) — Default / dark-theme optimized artwork
-  - **Material Icon Theme (Light)** (`material-icon-theme-light`) — Shares neutral SVGs and swaps in upstream `*_light` icons where available (17 distinct light SVG overrides across 21 mappings including `vercel.json`, `next.config.*`, `turbo.json`, `pnpm-lock.yaml`, `bun.lock`, `deno.json`, `.toml`, `.cursor`, and `.idea`)
+- **One theme entry with automatic dark/light adaptation**:
+  - Registers a single **Material Icon Theme** option in Orca's **Icon theme** picker so switching UI modes requires no manual icon swap
+  - Adapts monochrome icons with differing dark/light upstream fills (`vercel.svg`, `next.svg`, `deno.svg`, `cursor.svg`, `bashly-settings.svg`) to `fill="currentColor"`, rendered automatically via Orca's mask mode in dark ink on light UI and light ink on dark UI
 - **Zero runtime code, zero approval prompts**: Pure declarative `execution: "data"` plugin with committed SVG assets sanitized strictly for Orca's renderer allowlist.
 - **Reproducible upstream provenance**: Built deterministically from exact-pinned `material-icon-theme@5.38.1`.
 
@@ -34,11 +46,13 @@
 
 Requires Orca `>= 1.4.246`.
 
+Search **Material Icon Theme** in the Orca Plugin Marketplace, or install from the CLI:
+
 ```sh
 orca plugin install GilbertzzzZZ/orca-material-icon-theme
 ```
 
-Then open **Settings → Appearance → Icon theme** and choose **Material Icon Theme** or **Material Icon Theme (Light)**.
+Then open **Settings → Appearance → Icon theme** and choose **Material Icon Theme**.
 
 ### Try from a local checkout
 
